@@ -1,0 +1,72 @@
+package com.babelo.app
+
+import android.app.Activity
+import android.content.Intent
+import android.media.projection.MediaProjectionManager
+import android.os.Bundle
+import android.provider.Settings
+import android.view.ViewGroup
+import android.widget.*
+
+/** Settings screen (languages + permissions). Also re-requests capture consent (Android 14+: one-time token). */
+class MainActivity : Activity() {
+    private val langs = linkedMapOf("Авто" to null, "English" to "en", "Русский" to "ru", "Español" to "es",
+        "Deutsch" to "de", "Français" to "fr", "中文" to "zh", "日本語" to "ja", "العربية" to "ar", "हिन्दी" to "hi",
+        "Português" to "pt", "Türkçe" to "tr", "Українська" to "uk")
+
+    override fun onCreate(s: Bundle?) {
+        super.onCreate(s)
+        if (intent.getBooleanExtra("consent", false)) { askConsent(); return }
+        requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.POST_NOTIFICATIONS), 2)
+        val p = getSharedPreferences("b", MODE_PRIVATE)
+        val names = langs.keys.toList()
+        fun spinner(title: String, items: List<String>, key: String, def: String): Spinner {
+            val sp = Spinner(this).apply { adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, items) }
+            sp.setSelection(items.indexOf(p.getString(key, def)).coerceAtLeast(0)); return sp
+        }
+        val src = spinner("Язык оригинала", names, "src", "Авто")
+        val dst = spinner("Перевод на", names.drop(1).filter { langs[it] in ModelStore.VOICES }, "dst", "Русский")
+        fun btn(t: String, a: () -> Unit) = Button(this).apply { text = t; setOnClickListener { a() } }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(48, 96, 48, 48)
+            addView(TextView(this@MainActivity).apply { text = "Babelo"; textSize = 28f })
+            addView(TextView(this@MainActivity).apply { text = "Язык оригинала" }); addView(src)
+            addView(TextView(this@MainActivity).apply { text = "Перевод на" }); addView(dst)
+            addView(btn("1. Поверх других окон") { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)) })
+            addView(btn("2. Специальные возможности (жест)") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
+            addView(btn("3. Доступ к уведомлениям (управление плеером)") { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) })
+            val status = TextView(this@MainActivity)
+            addView(btn("0. Скачать модели (Wi‑Fi, ~450 МБ, один раз)") {
+                val t = langs[dst.selectedItem as String] ?: "ru"
+                Thread {
+                    try {
+                        ModelStore.download(this@MainActivity, t) { pr, lbl -> runOnUiThread { status.text = "Загрузка: $pr% — $lbl" } }
+                        runOnUiThread { status.text = "Модели готовы ✓" }
+                    } catch (e: Exception) { runOnUiThread { status.text = "Ошибка загрузки: ${e.message}. Нажмите ещё раз." } }
+                }.start()
+            })
+            addView(status)
+            addView(btn("4. Сохранить и разрешить захват звука") {
+                p.edit().putString("src", src.selectedItem as String).putString("dst", dst.selectedItem as String).apply()
+                TranslateService.sourceLang = langs[src.selectedItem as String]
+                TranslateService.targetLang = langs[dst.selectedItem as String] ?: "ru"
+                FloatingButton.show(this@MainActivity)
+                askConsent()
+            })
+            addView(TextView(this@MainActivity).apply { text = "\nЖест: три пальца сходятся к центру экрана — включить/выключить перевод." })
+        }
+        setContentView(ScrollView(this).apply { addView(root, ViewGroup.LayoutParams(-1, -2)) })
+    }
+
+    private fun askConsent() =
+        startActivityForResult(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), 1)
+
+    override fun onActivityResult(rq: Int, rc: Int, d: Intent?) {
+        if (rc == RESULT_OK) {
+            TranslateService.projectionCode = rc; TranslateService.projectionData = d
+            if (intent.getBooleanExtra("consent", false))
+                startForegroundService(Intent(this, TranslateService::class.java).setAction(TranslateService.ACTION_TOGGLE))
+        }
+        if (intent.getBooleanExtra("consent", false)) finish()
+    }
+}
