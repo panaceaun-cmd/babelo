@@ -32,10 +32,11 @@ class TranslateService : Service() {
     private var projection: MediaProjection? = null
 
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
+        if (job?.isActive == true) { stop(); return START_NOT_STICKY }   // second gesture / tap = switch off
         startForeground(1, Notification.Builder(this, channel()).setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("Babelo").build(),
             android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-        if (job?.isActive == true) stop() else start()
+        start()
         return START_NOT_STICKY
     }
 

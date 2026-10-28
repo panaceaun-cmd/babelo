@@ -32,6 +32,11 @@ class MainActivity : Activity() {
             addView(TextView(this@MainActivity).apply { text = "Babelo"; textSize = 28f })
             addView(TextView(this@MainActivity).apply { text = "Язык оригинала" }); addView(src)
             addView(TextView(this@MainActivity).apply { text = "Перевод на" }); addView(dst)
+            addView(Switch(this@MainActivity).apply {
+                text = "Жест тремя пальцами (экспериментально, по умолчанию выключен)"
+                isChecked = p.getBoolean("gesture", false)
+                setOnCheckedChangeListener { _, c -> p.edit().putBoolean("gesture", c).apply() }
+            })
             addView(btn("1. Поверх других окон") { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)) })
             addView(btn("2. Специальные возможности (жест)") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
             addView(btn("3. Доступ к уведомлениям (управление плеером)") { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) })
