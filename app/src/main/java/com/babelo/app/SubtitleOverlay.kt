@@ -15,8 +15,11 @@ object SubtitleOverlay {
     private val h = Handler(Looper.getMainLooper())
     private var view: TextView? = null
     private var hideTask: Runnable? = null
+    /** false = nothing may appear on screen (set while translation is off). */
+    @Volatile var enabled = false
 
-    fun show(ctx: Context, text: String, autoHideMs: Long = 0) = h.post {
+    fun show(ctx: Context, text: String, autoHideMs: Long = 0, force: Boolean = false) = h.post {
+        if (!enabled && !force) return@post
         val wm = ctx.getSystemService(WindowManager::class.java)
         val v = view ?: TextView(ctx).apply {
             setTextColor(Color.WHITE); textSize = 18f; typeface = Typeface.DEFAULT_BOLD

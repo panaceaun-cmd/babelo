@@ -10,6 +10,10 @@ import android.widget.TextView
 /** Small tappable 🌐 over all apps: same as the 3-finger gesture (backup for testing). */
 object FloatingButton {
     private var v: TextView? = null
+    fun hide(c: Context) {
+        v?.let { runCatching { c.applicationContext.getSystemService(WindowManager::class.java).removeView(it) } }
+        v = null
+    }
     fun show(c: Context) {
         if (v != null) return
         val ctx = c.applicationContext

@@ -39,6 +39,14 @@ class MainActivity : Activity() {
                 isChecked = p.getBoolean("gesture", false)
                 setOnCheckedChangeListener { _, c -> p.edit().putBoolean("gesture", c).apply() }
             })
+            addView(Switch(this@MainActivity).apply {
+                text = "Показывать кнопку 🌐 на экране (запасной способ, по умолчанию выключена)"
+                isChecked = p.getBoolean("bubble", false)
+                setOnCheckedChangeListener { _, c ->
+                    p.edit().putBoolean("bubble", c).apply()
+                    if (c) FloatingButton.show(this@MainActivity) else FloatingButton.hide(this@MainActivity)
+                }
+            })
             addView(btn("1. Поверх других окон") { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)) })
             addView(btn("2. Специальные возможности (жест)") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
             addView(btn("3. Доступ к уведомлениям (управление плеером)") { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) })
@@ -57,7 +65,7 @@ class MainActivity : Activity() {
                 p.edit().putString("src", src.selectedItem as String).putString("dst", dst.selectedItem as String).apply()
                 TranslateService.sourceLang = langs[src.selectedItem as String]
                 TranslateService.targetLang = langs[dst.selectedItem as String] ?: "ru"
-                FloatingButton.show(this@MainActivity)
+                if (p.getBoolean("bubble", false)) FloatingButton.show(this@MainActivity)
                 askConsent()
             })
             addView(TextView(this@MainActivity).apply { text = "\nЖест: прижмите три пальца к экрану и держите неподвижно 0,6 с — телефон завибрирует. Повторите, чтобы выключить. Запасной способ: кнопка 🌐." })

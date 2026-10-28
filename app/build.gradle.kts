@@ -3,9 +3,16 @@ android {
     namespace = "com.babelo.app"
     compileSdk = 34
     defaultConfig {
-        applicationId = "com.babelo.app"; minSdk = 30; targetSdk = 34; versionCode = 1; versionName = "0.1"
+        applicationId = "com.babelo.app"; minSdk = 30; targetSdk = 34; versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt(); versionName = "0.1"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
+    signingConfigs {
+        create("babelo") {   // fixed key => every new APK installs as an UPDATE (keeps settings, permissions, models)
+            storeFile = file("babelo.keystore"); storePassword = "babelo123"
+            keyAlias = "babelo"; keyPassword = "babelo123"
+        }
+    }
+    buildTypes { getByName("debug") { signingConfig = signingConfigs.getByName("babelo") } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }

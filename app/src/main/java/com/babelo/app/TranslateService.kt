@@ -37,8 +37,8 @@ class TranslateService : Service() {
     private fun fail(t: Throwable) {
         getSharedPreferences("b", MODE_PRIVATE).edit()
             .putString("last_error", "${t.javaClass.simpleName}: ${t.message}").apply()
-        SubtitleOverlay.show(this, "Babelo: ошибка (${t.javaClass.simpleName}). Подробности — в приложении", 6000)
         runCatching { stop() }
+        SubtitleOverlay.show(this, "Babelo: ошибка (${t.javaClass.simpleName}). Подробности — в приложении", 6000, true)
     }
 
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
@@ -64,6 +64,7 @@ class TranslateService : Service() {
             stop(); return
         }
         projectionData = null                // Android 14+: consent token is single-use
+        SubtitleOverlay.enabled = true
         SubtitleOverlay.show(this, "Babelo: перевод включён. Между фразами возможны короткие паузы", 3500)
         projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(projectionCode, data)
         projection!!.registerCallback(object : MediaProjection.Callback() {}, null)   // required on Android 14+
@@ -86,8 +87,9 @@ class TranslateService : Service() {
         running = true
         job = scope.launch(CoroutineExceptionHandler { _, t -> fail(t) }) {
             if (ModelStore.missing(this@TranslateService, targetLang).isNotEmpty()) {
-                SubtitleOverlay.show(this@TranslateService, "Babelo: модели ещё загружаются, откройте приложение", 4000)
-                stop(); return@launch
+                stop()
+                SubtitleOverlay.show(this@TranslateService, "Babelo: модели ещё загружаются, откройте приложение", 4000, true)
+                return@launch
             }
             SubtitleOverlay.show(this@TranslateService, "Babelo: загрузка моделей…")
             Engines.init(applicationContext); stt = Engines.stt; translator = Engines.translator; tts = Engines.tts
@@ -137,7 +139,7 @@ class TranslateService : Service() {
         }
     }
 
-    private fun stop() { running = false; runCatching { recRef?.stop(); recRef?.release() }; recRef = null; SubtitleOverlay.hide(this); job?.cancel(); projection?.stop(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+    private fun stop() { running = false; runCatching { recRef?.stop(); recRef?.release() }; recRef = null; SubtitleOverlay.enabled = false; SubtitleOverlay.hide(this); job?.cancel(); projection?.stop(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
     override fun onBind(i: Intent?): IBinder? = null
     override fun onDestroy() { scope.cancel() }
 }
