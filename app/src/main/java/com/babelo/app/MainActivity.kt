@@ -10,6 +10,7 @@ import android.widget.*
 
 /** Settings screen (languages + permissions). Also re-requests capture consent (Android 14+: one-time token). */
 class MainActivity : Activity() {
+    private lateinit var info: TextView
     private val langs = linkedMapOf("Авто" to null, "English" to "en", "Русский" to "ru", "Español" to "es",
         "Deutsch" to "de", "Français" to "fr", "中文" to "zh", "日本語" to "ja", "العربية" to "ar", "हिन्दी" to "hi",
         "Português" to "pt", "Türkçe" to "tr", "Українська" to "uk")
@@ -30,6 +31,7 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(48, 96, 48, 48)
             addView(TextView(this@MainActivity).apply { text = "Babelo"; textSize = 28f })
+            this@MainActivity.info = TextView(this@MainActivity).also { addView(it) }
             addView(TextView(this@MainActivity).apply { text = "Язык оригинала" }); addView(src)
             addView(TextView(this@MainActivity).apply { text = "Перевод на" }); addView(dst)
             addView(Switch(this@MainActivity).apply {
@@ -61,6 +63,18 @@ class MainActivity : Activity() {
             addView(TextView(this@MainActivity).apply { text = "\nЖест: прижмите три пальца к экрану и держите неподвижно 0,6 с — телефон завибрирует. Повторите, чтобы выключить. Запасной способ: кнопка 🌐." })
         }
         setContentView(ScrollView(this).apply { addView(root, ViewGroup.LayoutParams(-1, -2)) })
+    }
+
+    override fun onResume() { super.onResume(); refreshInfo() }
+
+    private fun refreshInfo() {
+        if (!::info.isInitialized) return
+        val p = getSharedPreferences("b", MODE_PRIVATE)
+        val on = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            ?.contains(packageName) == true
+        info.text = "Служба Babelo: " + (if (on) "включена" else "ВЫКЛЮЧЕНА — включите в Специальных возможностях") +
+            "\nЖест: " + p.getString("gesture_status", "—") +
+            "\nПоследняя ошибка: " + p.getString("last_error", "нет")
     }
 
     private fun askConsent() =

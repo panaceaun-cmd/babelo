@@ -36,26 +36,39 @@ class GestureService : AccessibilityService() {
         serviceInfo = info
     }
 
+    private var failMsg: String? = null
+    private fun status(t: String) = prefs.edit().putString("gesture_status", t).apply()
+
     private fun apply() {
         h.removeCallbacksAndMessages(null)
         if (!prefs.getBoolean("gesture", false)) {
-            ctl?.unregisterAllCallbacks(); ctl = null
+            runCatching { ctl?.unregisterAllCallbacks() }; ctl = null
             setTouchMode(false)                    // back to 100% standard touches
+            status(failMsg ?: "выключен"); failMsg = null
             return
         }
         setTouchMode(true)
-        h.postDelayed({
-            try {
-                ctl = getTouchInteractionController(Display.DEFAULT_DISPLAY).also {
-                    it.registerCallback(mainExecutor, object : TouchInteractionController.Callback {
-                        override fun onMotionEvent(e: MotionEvent) = handle(e)
-                        override fun onStateChanged(state: Int) {}
-                    })
-                }
-            } catch (e: Exception) {                // phone does not support it -> switch it off, keep touches normal
+        status("включаю…")
+        h.postDelayed({ tryRegister(1) }, 500)
+    }
+
+    private fun tryRegister(n: Int) {
+        try {
+            runCatching { ctl?.unregisterAllCallbacks() }
+            ctl = getTouchInteractionController(Display.DEFAULT_DISPLAY).also {
+                it.registerCallback(mainExecutor, object : TouchInteractionController.Callback {
+                    override fun onMotionEvent(e: MotionEvent) = handle(e)
+                    override fun onStateChanged(state: Int) {}
+                })
+            }
+            status("активен")
+        } catch (e: Exception) {
+            if (n < 6) h.postDelayed({ tryRegister(n + 1) }, 700)   // system needs a moment to apply the flag
+            else {                                                   // not supported -> keep touches normal
+                failMsg = "не поддерживается телефоном (${e.javaClass.simpleName})"
                 prefs.edit().putBoolean("gesture", false).apply()
             }
-        }, 400)
+        }
     }
 
     private var cx0 = 0f; private var cy0 = 0f

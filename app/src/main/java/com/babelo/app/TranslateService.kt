@@ -30,13 +30,24 @@ class TranslateService : Service() {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private var job: Job? = null
     private var projection: MediaProjection? = null
+    private var recRef: AudioRecord? = null
+
+    /** Never crash: remember the error (shown in the app), tell the user, switch everything off cleanly. */
+    private fun fail(t: Throwable) {
+        getSharedPreferences("b", MODE_PRIVATE).edit()
+            .putString("last_error", "${t.javaClass.simpleName}: ${t.message}").apply()
+        SubtitleOverlay.show(this, "Babelo: ошибка (${t.javaClass.simpleName}). Подробности — в приложении", 6000)
+        runCatching { stop() }
+    }
 
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
         if (job?.isActive == true) { stop(); return START_NOT_STICKY }   // second gesture / tap = switch off
-        startForeground(1, Notification.Builder(this, channel()).setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Babelo").build(),
-            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-        start()
+        try {
+            startForeground(1, Notification.Builder(this, channel()).setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setContentTitle("Babelo").build(),
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            start()
+        } catch (t: Throwable) { fail(t) }
         return START_NOT_STICKY
     }
 
@@ -62,13 +73,15 @@ class TranslateService : Service() {
             .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build()
         val fmt = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()
-        val rec = AudioRecord.Builder().setAudioFormat(fmt).setAudioPlaybackCaptureConfig(cfg).build()
+        val rec = AudioRecord.Builder().setAudioFormat(fmt).setAudioPlaybackCaptureConfig(cfg)
+            .setBufferSizeInBytes(RATE * 4).build()
+        recRef = rec
         val am = getSystemService(AudioManager::class.java)
         val player = MediaBridge.active(this)           // needs Notification-access permission
         val seekable = MediaBridge.canSeek(player)
 
         running = true
-        job = scope.launch {
+        job = scope.launch(CoroutineExceptionHandler { _, t -> fail(t) }) {
             if (ModelStore.missing(this@TranslateService, targetLang).isNotEmpty()) {
                 SubtitleOverlay.show(this@TranslateService, "Babelo: модели ещё загружаются, откройте приложение", 4000)
                 stop(); return@launch
@@ -116,11 +129,11 @@ class TranslateService : Service() {
                     delay(300); rec.read(ShortArray(RATE), 0, RATE) // drop audio captured during replay
                 }
             }
-            rec.stop(); rec.release()
+            runCatching { rec.stop(); rec.release() }
         }
     }
 
-    private fun stop() { running = false; SubtitleOverlay.hide(this); job?.cancel(); projection?.stop(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+    private fun stop() { running = false; runCatching { recRef?.stop(); recRef?.release() }; recRef = null; SubtitleOverlay.hide(this); job?.cancel(); projection?.stop(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
     override fun onBind(i: Intent?): IBinder? = null
     override fun onDestroy() { scope.cancel() }
 }
