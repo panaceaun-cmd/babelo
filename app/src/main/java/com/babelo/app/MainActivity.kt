@@ -33,7 +33,7 @@ class MainActivity : Activity() {
             addView(TextView(this@MainActivity).apply { text = "Язык оригинала" }); addView(src)
             addView(TextView(this@MainActivity).apply { text = "Перевод на" }); addView(dst)
             addView(Switch(this@MainActivity).apply {
-                text = "Жест тремя пальцами (экспериментально, по умолчанию выключен)"
+                text = "Жест: 3 пальца прижать и держать 0,6 с (экспериментально, по умолчанию выключен)"
                 isChecked = p.getBoolean("gesture", false)
                 setOnCheckedChangeListener { _, c -> p.edit().putBoolean("gesture", c).apply() }
             })
@@ -58,7 +58,7 @@ class MainActivity : Activity() {
                 FloatingButton.show(this@MainActivity)
                 askConsent()
             })
-            addView(TextView(this@MainActivity).apply { text = "\nЖест: три пальца сходятся к центру экрана — включить/выключить перевод." })
+            addView(TextView(this@MainActivity).apply { text = "\nЖест: прижмите три пальца к экрану и держите неподвижно 0,6 с — телефон завибрирует. Повторите, чтобы выключить. Запасной способ: кнопка 🌐." })
         }
         setContentView(ScrollView(this).apply { addView(root, ViewGroup.LayoutParams(-1, -2)) })
     }
