@@ -6,32 +6,27 @@ import com.k2fsa.sherpa.onnx.*
 import kotlinx.coroutines.tasks.await
 import java.io.File
 
-/** Models live in <externalFilesDir>/models (see README for the layout and what to download). */
 object Engines {
     lateinit var stt: Stt; lateinit var translator: Translator; lateinit var tts: Tts
-    private var ready = false
+    private var sttKey: String? = null
 
     @Synchronized fun init(ctx: Context) {
-        if (ready) return
-        stt = SherpaStt(ModelStore.dir(ctx, "", "whisper")!!)
-        translator = MlKitTranslator()
-        tts = SherpaTts(ModelStore.dir(ctx, "", "espeak-ng-data")!!) { l -> ModelStore.dir(ctx, "", "piper/$l")!! }
-        ready = true
+        val size = Cfg.whisper(ctx)
+        if (sttKey != size) { stt = SherpaStt(File(ModelStore.root(ctx), "whisper"), size); sttKey = size }
+        if (!::translator.isInitialized) translator = MlKitTranslator()
+        if (!::tts.isInitialized) tts = SherpaTts(File(ModelStore.root(ctx), "espeak-ng-data"),
+            { Cfg.speedPct(ctx) / 100f }) { l -> ModelStore.voiceDir(ctx, l) }
     }
 }
 
-class SherpaStt(dir: File) : Stt {
-    private val rec: OfflineRecognizer = run {
-        val d = dir.path     // any size works (base/small/medium): files are found by pattern
-        fun f(p: String) = dir.listFiles()!!.first { it.name.matches(Regex(p)) }.path
-        OfflineRecognizer(config = OfflineRecognizerConfig(
-            featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
-            modelConfig = OfflineModelConfig(
-                whisper = OfflineWhisperModelConfig(
-                    encoder = f(".*encoder.*\\.onnx"), decoder = f(".*decoder.*\\.onnx"),
-                    language = "", task = "transcribe"),   // "" = auto-detect language
-                tokens = f(".*tokens\\.txt"), numThreads = 4, provider = "cpu")))
-    }
+class SherpaStt(dir: File, size: String) : Stt {
+    private val rec: OfflineRecognizer = OfflineRecognizer(config = OfflineRecognizerConfig(
+        featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
+        modelConfig = OfflineModelConfig(
+            whisper = OfflineWhisperModelConfig(
+                encoder = File(dir, "$size-encoder.int8.onnx").path, decoder = File(dir, "$size-decoder.int8.onnx").path,
+                language = "", task = "transcribe"),          // "" = auto-detect language
+            tokens = File(dir, "$size-tokens.txt").path, numThreads = 4, provider = "cpu")))
     override suspend fun transcribe(pcm: ShortArray, rate: Int, hint: String?): Pair<String, String> {
         val st = rec.createStream()
         st.acceptWaveform(FloatArray(pcm.size) { pcm[it] / 32768f }, rate)
@@ -52,24 +47,22 @@ class MlKitTranslator : Translator {
         t.downloadModelIfNeeded().await()    // instant when the pack is already on the device
         return t.translate(text).await()
     }
-    /** Call from the settings screen (needs internet once per language pair/pack). */
-    suspend fun prepare(from: String, to: String) { translate(".", from, to) }
 }
 
-class SherpaTts(private val espeak: File, private val voiceDir: (String) -> File) : Tts {
+/** Plays at the voice's NATIVE sample rate (no resampling => clean sound). */
+class SherpaTts(private val espeak: File, private val speed: () -> Float, private val voiceDir: (String) -> File) : Tts {
     private val cache = HashMap<String, OfflineTts>()
-    // one Piper voice per target language: models/piper/<lang>/{model.onnx,tokens.txt} + models/espeak-ng-data
-    private fun engine(lang: String) = cache.getOrPut(lang) {
-        val d = voiceDir(lang).path
-        OfflineTts(config = OfflineTtsConfig(model = OfflineTtsModelConfig(
-            vits = OfflineTtsVitsModelConfig(model = "$d/model.onnx", tokens = "$d/tokens.txt",
-                dataDir = espeak.path),
-            numThreads = 4)))
+    private fun engine(lang: String): OfflineTts {
+        val d = voiceDir(lang)
+        return cache.getOrPut(d.path) {
+            OfflineTts(config = OfflineTtsConfig(model = OfflineTtsModelConfig(
+                vits = OfflineTtsVitsModelConfig(model = "${d.path}/model.onnx", tokens = "${d.path}/tokens.txt",
+                    dataDir = espeak.path, noiseScale = 0.5f, noiseScaleW = 0.6f),
+                numThreads = 4)))
+        }
     }
-    override suspend fun synth(text: String, lang: String): ShortArray {
-        val e = engine(lang)
-        val a = e.generate(text, sid = 0, speed = 1.0f)
-        val s = a.samples; val ratio = a.sampleRate / 16000.0   // resample to 16 kHz (linear)
-        return ShortArray((s.size / ratio).toInt()) { i -> (s[(i * ratio).toInt().coerceAtMost(s.size - 1)] * 32767).toInt().toShort() }
+    override suspend fun synth(text: String, lang: String): Audio {
+        val a = engine(lang).generate(text, sid = 0, speed = speed())
+        return Audio(ShortArray(a.samples.size) { (a.samples[it].coerceIn(-1f, 1f) * 32767).toInt().toShort() }, a.sampleRate)
     }
 }

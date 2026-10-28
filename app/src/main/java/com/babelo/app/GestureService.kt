@@ -4,6 +4,9 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.TouchInteractionController
 import android.content.SharedPreferences
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
@@ -12,22 +15,38 @@ import android.view.accessibility.AccessibilityEvent
 import kotlin.math.hypot
 
 /**
- * By default this service does NOT touch your screen input at all (normal touches, no TalkBack-like behaviour).
- * Only if the "3-finger gesture" switch is ON in the app does it ask Android for touch interception;
- * even then every 1- or 2-finger touch is handed straight back to the app after ~90 ms.
+ * Touch interception (needed to see a 3-finger hold) is switched ON ONLY while a video/audio is playing
+ * or translation is running. Otherwise the phone's touch handling is completely untouched (zero lag).
  */
 class GestureService : AccessibilityService() {
+    companion object { @Volatile var instance: GestureService? = null }
+
     private var ctl: TouchInteractionController? = null
     private val h = Handler(Looper.getMainLooper())
     private lateinit var prefs: SharedPreferences
-    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, k -> if (k == "gesture") apply() }
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, k -> if (k == "gesture") refresh() }
+    private val audioCb = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) { refresh() }
+    }
     private var armed = false
+    private var active = false
+    private var failMsg: String? = null
+    private var cx0 = 0f; private var cy0 = 0f
 
     override fun onServiceConnected() {
+        instance = this
         prefs = getSharedPreferences("b", MODE_PRIVATE)
         prefs.registerOnSharedPreferenceChangeListener(listener)
-        apply()
+        getSystemService(AudioManager::class.java).registerAudioPlaybackCallback(audioCb, h)
+        refresh()
     }
+
+    private fun mediaPlaying() = getSystemService(AudioManager::class.java).activePlaybackConfigurations.any {
+        val u = it.audioAttributes.usage
+        u == AudioAttributes.USAGE_MEDIA || u == AudioAttributes.USAGE_GAME || u == AudioAttributes.USAGE_UNKNOWN
+    }
+
+    private fun status(t: String) = prefs.edit().putString("gesture_status", t).apply()
 
     private fun setTouchMode(on: Boolean) {
         val info = serviceInfo ?: return
@@ -36,20 +55,19 @@ class GestureService : AccessibilityService() {
         serviceInfo = info
     }
 
-    private var failMsg: String? = null
-    private fun status(t: String) = prefs.edit().putString("gesture_status", t).apply()
-
-    private fun apply() {
-        h.removeCallbacksAndMessages(null)
-        if (!prefs.getBoolean("gesture", false)) {
-            runCatching { ctl?.unregisterAllCallbacks() }; ctl = null
-            setTouchMode(false)                    // back to 100% standard touches
-            status(failMsg ?: "выключен"); failMsg = null
-            return
+    fun refresh() {
+        h.post {
+            if (!::prefs.isInitialized) return@post
+            val enabled = prefs.getBoolean("gesture", false)
+            if (enabled) failMsg = null
+            val want = enabled && (TranslateService.running || mediaPlaying())
+            if (want != active) {
+                active = want; h.removeCallbacksAndMessages(null); armed = false
+                if (want) { setTouchMode(true); status("включаю…"); h.postDelayed({ tryRegister(1) }, 500) }
+                else { runCatching { ctl?.unregisterAllCallbacks() }; ctl = null; setTouchMode(false) }
+            }
+            if (!want) status(if (enabled) "ждёт воспроизведения — касания пока обычные" else failMsg ?: "выключен")
         }
-        setTouchMode(true)
-        status("включаю…")
-        h.postDelayed({ tryRegister(1) }, 500)
     }
 
     private fun tryRegister(n: Int) {
@@ -61,17 +79,12 @@ class GestureService : AccessibilityService() {
                     override fun onStateChanged(state: Int) {}
                 })
             }
-            status("активен")
+            status("активен (идёт воспроизведение)")
         } catch (e: Exception) {
-            if (n < 6) h.postDelayed({ tryRegister(n + 1) }, 700)   // system needs a moment to apply the flag
-            else {                                                   // not supported -> keep touches normal
-                failMsg = "не поддерживается телефоном (${e.javaClass.simpleName})"
-                prefs.edit().putBoolean("gesture", false).apply()
-            }
+            if (n < 6) h.postDelayed({ tryRegister(n + 1) }, 700)
+            else { failMsg = "не поддерживается телефоном (${e.javaClass.simpleName})"; prefs.edit().putBoolean("gesture", false).apply() }
         }
     }
-
-    private var cx0 = 0f; private var cy0 = 0f
 
     private fun centroid(e: MotionEvent): Pair<Float, Float> {
         var x = 0f; var y = 0f
@@ -84,39 +97,36 @@ class GestureService : AccessibilityService() {
         v?.vibrate(android.os.VibrationEffect.createOneShot(70, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
     }
 
-    /**
-     * Gesture: put THREE fingers on the screen together and HOLD still for ~0.6 s (phone buzzes).
-     * Not a swipe, pinch, tap or long-press of one finger -> not used by YouTube or the phone UI.
-     * Same gesture again switches translation off.
-     */
+    /** Gesture: 3 fingers down together and held still ~0.6 s (phone buzzes). Same gesture again = off. */
     private fun handle(e: MotionEvent) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 armed = false; h.removeCallbacksAndMessages(null)
-                h.postDelayed({ if (!armed) ctl?.requestDelegating() }, 120)   // 1-2 fingers = normal touch
+                h.postDelayed({ if (!armed) ctl?.requestDelegating() }, Cfg.gestureWindowMs(this).toLong())
             }
             MotionEvent.ACTION_POINTER_DOWN ->
                 if (e.pointerCount == 3 && !armed) {
                     armed = true; h.removeCallbacksAndMessages(null)
                     val (x, y) = centroid(e); cx0 = x; cy0 = y
                     h.postDelayed({ if (armed) { armed = false; buzz(); Toggle.fire(this) } }, 600)
-                } else if (e.pointerCount > 3 && armed) {            // 4+ fingers: not our gesture
+                } else if (e.pointerCount > 3 && armed) {
                     armed = false; h.removeCallbacksAndMessages(null); ctl?.requestDelegating()
                 }
             MotionEvent.ACTION_MOVE ->
                 if (armed) {
                     val (x, y) = centroid(e)
-                    if (hypot(x - cx0, y - cy0) > 60f) {             // fingers moved = a swipe, give it back
-                        armed = false; h.removeCallbacksAndMessages(null); ctl?.requestDelegating()
-                    }
+                    if (hypot(x - cx0, y - cy0) > 60f) { armed = false; h.removeCallbacksAndMessages(null); ctl?.requestDelegating() }
                 }
-            MotionEvent.ACTION_POINTER_UP ->
-                if (armed) { armed = false; h.removeCallbacksAndMessages(null) }  // released early: cancel
+            MotionEvent.ACTION_POINTER_UP -> if (armed) { armed = false; h.removeCallbacksAndMessages(null) }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { armed = false; h.removeCallbacksAndMessages(null) }
         }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() {}
-    override fun onDestroy() { if (::prefs.isInitialized) prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    override fun onDestroy() {
+        instance = null
+        runCatching { getSystemService(AudioManager::class.java).unregisterAudioPlaybackCallback(audioCb) }
+        if (::prefs.isInitialized) prefs.unregisterOnSharedPreferenceChangeListener(listener)
+    }
 }

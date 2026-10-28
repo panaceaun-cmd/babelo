@@ -9,21 +9,34 @@ import java.net.URL
 
 /** Models are downloaded once into <externalFilesDir>/models and then used fully offline. */
 object ModelStore {
-    private const val W = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/"
     private const val T = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/"
-    private val WHISPER = listOf("small-encoder.int8.onnx", "small-decoder.int8.onnx", "small-tokens.txt")
-    /** Piper voice archive per target language (test build: ru, en). */
-    val VOICE_URL = mapOf(
-        "ru" to T + "vits-piper-ru_RU-denis-medium.tar.bz2",
-        "en" to T + "vits-piper-en_US-lessac-medium.tar.bz2")
-    val VOICES get() = VOICE_URL.keys
+    data class Voice(val id: String, val label: String, val archive: String)
+    val WHISPER_SIZES = listOf("tiny", "base", "small")
+    val VOICES: Map<String, List<Voice>> = mapOf(
+        "ru" to listOf(
+            Voice("ru_RU-denis-medium", "Денис (мужской)", "vits-piper-ru_RU-denis-medium"),
+            Voice("ru_RU-dmitri-medium", "Дмитрий (мужской)", "vits-piper-ru_RU-dmitri-medium"),
+            Voice("ru_RU-irina-medium", "Ирина (женский)", "vits-piper-ru_RU-irina-medium")),
+        "en" to listOf(
+            Voice("en_US-lessac-high", "Lessac high (мужской, лучшее качество)", "vits-piper-en_US-lessac-high"),
+            Voice("en_US-ryan-high", "Ryan high (мужской, лучшее качество)", "vits-piper-en_US-ryan-high"),
+            Voice("en_US-lessac-medium", "Lessac (мужской)", "vits-piper-en_US-lessac-medium"),
+            Voice("en_US-amy-medium", "Amy (женский)", "vits-piper-en_US-amy-medium"),
+            Voice("en_US-joe-medium", "Joe (мужской)", "vits-piper-en_US-joe-medium")))
 
+    fun whisperFiles(size: String) = listOf("$size-encoder.int8.onnx", "$size-decoder.int8.onnx", "$size-tokens.txt")
+    fun voice(c: Context, lang: String): Voice {
+        val l = VOICES[lang] ?: VOICES["ru"]!!
+        return l.firstOrNull { it.id == Cfg.voiceId(c, lang) } ?: l[0]
+    }
     fun root(c: Context) = File(c.getExternalFilesDir(null), "models")
     fun dir(c: Context, @Suppress("UNUSED_PARAMETER") pack: String, sub: String): File? =
         File(root(c), sub).takeIf(File::exists)
-    private fun whisperOk(c: Context) = WHISPER.all { File(root(c), "whisper/$it").length() > 0 }
+    fun voiceDir(c: Context, lang: String) = File(root(c), "piper/" + voice(c, lang).id)
+
+    private fun whisperOk(c: Context) = whisperFiles(Cfg.whisper(c)).all { File(root(c), "whisper/$it").length() > 0 }
     private fun voiceOk(c: Context, l: String) =
-        File(root(c), "piper/$l/model.onnx").exists() && File(root(c), "espeak-ng-data").exists()
+        File(voiceDir(c, l), "model.onnx").exists() && File(root(c), "espeak-ng-data").exists()
     fun missing(c: Context, lang: String) = buildList {
         if (!whisperOk(c)) add("whisper"); if (!voiceOk(c, lang)) add("voice_$lang")
     }
@@ -32,13 +45,15 @@ object ModelStore {
     fun download(c: Context, lang: String, onProgress: (Int, String) -> Unit) {
         val miss = missing(c, lang)
         if ("whisper" in miss) {
-            WHISPER.forEachIndexed { i, f ->
-                get(W + f, File(root(c), "whisper/$f")) { p -> onProgress((i * 100 + p) / (WHISPER.size + 1), "Whisper small: $f") }
+            val size = Cfg.whisper(c); val files = whisperFiles(size)
+            files.forEachIndexed { i, f ->
+                get("https://huggingface.co/csukuangfj/sherpa-onnx-whisper-$size/resolve/main/$f",
+                    File(root(c), "whisper/$f")) { p -> onProgress((i * 100 + p) * 80 / (files.size * 100), "Whisper $size: $f") }
             }
         }
         if ("voice_$lang" in miss) {
-            val tmp = File(c.cacheDir, "voice.tar.bz2")
-            get(VOICE_URL[lang]!!, tmp) { p -> onProgress(75 + p / 5, "Голос $lang") }
+            val v = voice(c, lang); val tmp = File(c.cacheDir, "voice.tar.bz2")
+            get(T + v.archive + ".tar.bz2", tmp) { p -> onProgress(80 + p / 6, "Голос: ${v.label}") }
             untar(tmp, c, lang); tmp.delete()
         }
         onProgress(100, "Готово")
@@ -59,6 +74,7 @@ object ModelStore {
     }
 
     private fun untar(f: File, c: Context, lang: String) {
+        val vd = voiceDir(c, lang)
         TarArchiveInputStream(BZip2CompressorInputStream(BufferedInputStream(f.inputStream()))).use { t ->
             while (true) {
                 val e = t.nextEntry ?: break
@@ -67,8 +83,9 @@ object ModelStore {
                 val dst = when {
                     "espeak-ng-data" in parts ->
                         File(root(c), "espeak-ng-data/" + parts.dropWhile { it != "espeak-ng-data" }.drop(1).joinToString("/"))
-                    e.name.endsWith(".onnx") -> File(root(c), "piper/$lang/model.onnx")
-                    e.name.endsWith("tokens.txt") -> File(root(c), "piper/$lang/tokens.txt")
+                            .takeUnless { it.exists() }
+                    e.name.endsWith(".onnx") -> File(vd, "model.onnx")
+                    e.name.endsWith("tokens.txt") -> File(vd, "tokens.txt")
                     else -> null
                 } ?: continue
                 dst.parentFile!!.mkdirs(); dst.outputStream().use { t.copyTo(it) }
