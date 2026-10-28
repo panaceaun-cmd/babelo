@@ -63,6 +63,8 @@ class SherpaTts(private val espeak: File, private val speed: () -> Float, privat
     }
     override suspend fun synth(text: String, lang: String): Audio {
         val a = engine(lang).generate(text, sid = 0, speed = speed())
-        return Audio(ShortArray(a.samples.size) { (a.samples[it].coerceIn(-1f, 1f) * 32767).toInt().toShort() }, a.sampleRate)
+        var peak = 0f; for (x in a.samples) peak = maxOf(peak, kotlin.math.abs(x))
+        val gain = if (peak > 0.001f) (0.95f / peak).coerceIn(0.5f, 8f) else 1f     // normalise loudness
+        return Audio(ShortArray(a.samples.size) { (a.samples[it] * gain).coerceIn(-1f, 1f).times(32767).toInt().toShort() }, a.sampleRate)
     }
 }

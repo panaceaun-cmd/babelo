@@ -2,7 +2,9 @@ package com.babelo.app
 
 import android.content.ComponentName
 import android.content.Context
+import android.media.AudioManager
 import android.media.session.MediaController
+import android.view.KeyEvent
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.SystemClock
@@ -17,6 +19,22 @@ class MediaBridge : NotificationListenerService() {
                 .getActiveSessions(ComponentName(ctx, MediaBridge::class.java))
                 .firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
         }.getOrNull()
+
+        /** Any active player (playing first, else the most recent one). Null without Notification access. */
+        fun session(ctx: Context): MediaController? = runCatching {
+            val l = ctx.getSystemService(MediaSessionManager::class.java)
+                .getActiveSessions(ComponentName(ctx, MediaBridge::class.java))
+            l.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: l.firstOrNull()
+        }.getOrNull()
+
+        private fun key(ctx: Context, code: Int) {
+            val am = ctx.getSystemService(AudioManager::class.java)
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        }
+        /** Works even without Notification access (falls back to media keys). */
+        fun play(ctx: Context, c: MediaController?) { if (c != null) c.transportControls.play() else key(ctx, KeyEvent.KEYCODE_MEDIA_PLAY) }
+        fun pause(ctx: Context, c: MediaController?) { if (c != null) c.transportControls.pause() else key(ctx, KeyEvent.KEYCODE_MEDIA_PAUSE) }
 
         /** Current playback position of the source, extrapolated; null if player has no usable position. */
         fun position(c: MediaController?): Long? {

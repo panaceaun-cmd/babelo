@@ -108,7 +108,7 @@ class GestureService : AccessibilityService() {
                 if (e.pointerCount == 3 && !armed) {
                     armed = true; h.removeCallbacksAndMessages(null)
                     val (x, y) = centroid(e); cx0 = x; cy0 = y
-                    h.postDelayed({ if (armed) { armed = false; buzz(); Toggle.fire(this) } }, 600)
+                    h.postDelayed({ if (armed) { armed = false; buzz(); Toggle.fire(this, 1800) } }, 600)
                 } else if (e.pointerCount > 3 && armed) {
                     armed = false; h.removeCallbacksAndMessages(null); ctl?.requestDelegating()
                 }

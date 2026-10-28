@@ -16,9 +16,8 @@ class BabeloTile : TileService() {
         }
     }
     override fun onClick() {
-        if (!TranslateService.running && TranslateService.projectionData == null) {
-            val i = Intent(this, MainActivity::class.java).putExtra("consent", true)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+        if (!TranslateService.running && Toggle.needsConsent()) {
+            val i = Toggle.consentIntent(this)
             if (Build.VERSION.SDK_INT >= 34)
                 startActivityAndCollapse(PendingIntent.getActivity(this, 0, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             else @Suppress("DEPRECATION") startActivityAndCollapse(i)

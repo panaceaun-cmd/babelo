@@ -12,5 +12,7 @@ object Cfg {
     fun voiceId(c: Context, lang: String): String? = p(c).getString("voice_$lang", null)
     fun targetLang(c: Context) = p(c).getString("dst_code", "ru") ?: "ru"
     fun sourceLang(c: Context): String? = p(c).getString("src_code", null)
+    fun dubChannel(c: Context) = p(c).getInt("dub_ch", 0)             // 0 media, 1 alarm, 2 communication
+    fun keepReady(c: Context) = p(c).getBoolean("keep_ready", true)  // keep capture permission alive (ask only once)
     fun gestureWindowMs(c: Context) = p(c).getInt("gwin", 80)         // time allowed to put 3 fingers down
 }

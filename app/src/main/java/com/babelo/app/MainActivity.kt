@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.drawable.Icon
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
@@ -78,6 +79,9 @@ class MainActivity : Activity() {
         wh.onPick { i -> p.edit().putString("whisper", whisperLabels.values.toList()[i]).apply() }
         voice.onPick { i -> ModelStore.VOICES[voiceLang]?.getOrNull(i)?.let { p.edit().putString("voice_$voiceLang", it.id).apply() } }
 
+        val dubSp = spinnerOf(listOf("Медиа (громкость медиа) — рекомендую", "Будильник (оригинал глушится, громкость будильника)",
+            "Связь (громкость звонка)"), Cfg.dubChannel(this))
+        dubSp.onPick { i -> p.edit().putInt("dub_ch", i).apply() }
         val status = TextView(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(48, 96, 48, 48)
@@ -87,6 +91,7 @@ class MainActivity : Activity() {
             addView(tv("Перевод на")); addView(dst)
             addView(tv("Голос озвучки")); addView(voice)
             addView(tv("Распознавание речи (модель)")); addView(wh)
+            addView(tv("Звук озвучки (если тишина — попробуйте другой)")); addView(dubSp)
             addView(slider("Слушать фразу не дольше", 2, 15, "phrase_sec", 5) { "$it с" })
             addView(slider("Пауза, после которой фраза считается законченной", 200, 1000, "pause_ms", 400) { "$it мс" })
             addView(slider("Скорость озвучки", 70, 150, "speed_pct", 100) { "$it %" })
@@ -116,6 +121,11 @@ class MainActivity : Activity() {
                 }
             })
 
+            addView(Switch(this@MainActivity).apply {
+                text = "Не переспрашивать разрешение на захват звука (в шторке остаётся тихое уведомление «Babelo готов»)"
+                isChecked = Cfg.keepReady(this@MainActivity)
+                setOnCheckedChangeListener { _, c -> p.edit().putBoolean("keep_ready", c).apply() }
+            })
             addView(tv("— Настройка (один раз) —"))
             addView(btn("1. Поверх других окон") { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)) })
             addView(btn("2. Специальные возможности (жест)") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
@@ -130,6 +140,7 @@ class MainActivity : Activity() {
                 }.start()
             })
             addView(status)
+            addView(btn("Полностью выключить Babelo (забыть разрешение на захват)") { Toggle.quit(this@MainActivity) })
             addView(btn("4. Разрешить захват звука и показать кнопку") {
                 if (p.getBoolean("bubble", false)) FloatingButton.show(this@MainActivity)
                 askConsent()
@@ -147,17 +158,23 @@ class MainActivity : Activity() {
             ?.contains(packageName) == true
         info.text = "Служба Babelo: " + (if (on) "включена" else "ВЫКЛЮЧЕНА — нужна только для жеста") +
             "\nЖест: " + p.getString("gesture_status", "—") +
+            "\nОзвучка: " + p.getString("dub_info", "ещё не звучала") +
             "\nПоследняя ошибка: " + p.getString("last_error", "нет")
     }
 
-    private fun askConsent() =
-        startActivityForResult(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), 1)
+    private fun askConsent() {
+        val mp = getSystemService(MediaProjectionManager::class.java)
+        // Android 14+: the dialog offers only "entire screen" (no app picker) -> one tap, asked once
+        val i = if (Build.VERSION.SDK_INT >= 34) mp.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                else mp.createScreenCaptureIntent()
+        startActivityForResult(i, 1)
+    }
 
     override fun onActivityResult(rq: Int, rc: Int, d: Intent?) {
         if (rc == RESULT_OK) {
             TranslateService.projectionCode = rc; TranslateService.projectionData = d
             if (intent.getBooleanExtra("consent", false))
-                startForegroundService(Intent(this, TranslateService::class.java).setAction(TranslateService.ACTION_TOGGLE))
+                startForegroundService(Intent(this, TranslateService::class.java).setAction(TranslateService.ACTION_START))
         }
         if (intent.getBooleanExtra("consent", false)) finish()
     }
