@@ -11,10 +11,12 @@ import android.service.notification.NotificationListenerService
 /** Empty listener: enabling it in settings lets us control the active player (pause / seek / play). */
 class MediaBridge : NotificationListenerService() {
     companion object {
-        fun active(ctx: Context): MediaController? =
+        /** Null when notification access is not granted: translation then runs in "dub only" mode (no pause/seek). */
+        fun active(ctx: Context): MediaController? = runCatching {
             ctx.getSystemService(MediaSessionManager::class.java)
                 .getActiveSessions(ComponentName(ctx, MediaBridge::class.java))
                 .firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+        }.getOrNull()
 
         /** Current playback position of the source, extrapolated; null if player has no usable position. */
         fun position(c: MediaController?): Long? {

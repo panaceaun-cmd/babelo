@@ -20,7 +20,8 @@ data class Dub(val subtitle: String, val audio: ShortArray, val srcStartMs: Long
 class TranslateService : Service() {
     companion object {
         const val ACTION_TOGGLE = "toggle"
-        const val RATE = 16000
+        const val RATE = 16000              // what Whisper/TTS use
+        const val CAP = 48000               // playback capture only supports stereo at 44.1/48 kHz
                 @Volatile var running = false
         var projectionData: Intent? = null  // filled by MainActivity after user consent
         var projectionCode = 0
@@ -71,10 +72,12 @@ class TranslateService : Service() {
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
             .addMatchingUsage(AudioAttributes.USAGE_GAME)
             .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build()
+        val capFmt = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(CAP).setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build()
         val fmt = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()
-        val rec = AudioRecord.Builder().setAudioFormat(fmt).setAudioPlaybackCaptureConfig(cfg)
-            .setBufferSizeInBytes(RATE * 4).build()
+            .setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()   // for dubbing playback
+        val rec = AudioRecord.Builder().setAudioFormat(capFmt).setAudioPlaybackCaptureConfig(cfg)
+            .setBufferSizeInBytes(CAP * 8).build()
         recRef = rec
         val am = getSystemService(AudioManager::class.java)
         val player = MediaBridge.active(this)           // needs Notification-access permission
@@ -93,13 +96,14 @@ class TranslateService : Service() {
                     .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).build()) // separate volume from music
                 .setBufferSizeInBytes(RATE * 4).build()
             rec.startRecording()
-            val buf = ShortArray(RATE / 10); val cur = ArrayList<Short>()
+            val raw = ShortArray(CAP / 10 * 2); val cur = ArrayList<Short>()
             var silent = 0; var startPos: Long? = null
             while (isActive) {
-                val n = rec.read(buf, 0, buf.size); if (n <= 0) continue
-                val loud = buf.take(n).map { abs(it.toInt()) }.average() > 400
+                val n = rec.read(raw, 0, raw.size); if (n <= 0) continue
+                val m = toMono16k(raw, n)
+                val loud = m.map { abs(it.toInt()) }.average() > 400
                 if (loud) { if (cur.isEmpty()) startPos = MediaBridge.position(player)?.minus(100); silent = 0 } else silent++
-                if (cur.isNotEmpty() || loud) cur.addAll(buf.take(n))
+                if (cur.isNotEmpty() || loud) cur.addAll(m.asList())
                 if (cur.isNotEmpty() && (silent >= 4 || cur.size > RATE * 12)) {
                     // ---- original phrase ended: freeze the source and build the dub ----
                     val pcm = cur.toShortArray(); cur.clear(); silent = 0
@@ -126,7 +130,7 @@ class TranslateService : Service() {
                         track.play(); track.write(dub, 0, dub.size)
                     }
                     player?.transportControls?.play()
-                    delay(300); rec.read(ShortArray(RATE), 0, RATE) // drop audio captured during replay
+                    delay(300); rec.read(ShortArray(CAP * 2), 0, CAP * 2) // drop audio captured during replay
                 }
             }
             runCatching { rec.stop(); rec.release() }
@@ -136,4 +140,15 @@ class TranslateService : Service() {
     private fun stop() { running = false; runCatching { recRef?.stop(); recRef?.release() }; recRef = null; SubtitleOverlay.hide(this); job?.cancel(); projection?.stop(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
     override fun onBind(i: Intent?): IBinder? = null
     override fun onDestroy() { scope.cancel() }
+}
+
+/** Stereo 48 kHz -> mono 16 kHz (average channels, average every 3 frames). */
+private fun toMono16k(raw: ShortArray, n: Int): ShortArray {
+    val frames = n / 2; val out = ShortArray(frames / 3)
+    for (i in out.indices) {
+        var sum = 0
+        for (k in 0 until 3) { val f = (i * 3 + k) * 2; sum += raw[f] + raw[f + 1] }
+        out[i] = (sum / 6).toShort()
+    }
+    return out
 }
