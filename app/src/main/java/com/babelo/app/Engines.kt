@@ -1,21 +1,54 @@
 package com.babelo.app
 
 import android.content.Context
+import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import com.google.mlkit.nl.translate.*
 import com.k2fsa.sherpa.onnx.*
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Locale
 
+fun peakOf(a: Audio): Int { var p = 0; for (s in a.pcm) p = maxOf(p, kotlin.math.abs(s.toInt())); return p }
+
+/** One instance of each engine at a time; old ones are released (no memory build-up when switching models). */
 object Engines {
     lateinit var stt: Stt; lateinit var translator: Translator; lateinit var tts: Tts
+    private var sttObj: SherpaStt? = null
     private var sttKey: String? = null
+    private var piper: SherpaTts? = null
+    private var sys: SystemTtsEngine? = null
+    private var ttsObj: Tts? = null
+
+    @Synchronized fun initTts(ctx: Context) {
+        if (ttsObj != null) return
+        val app = ctx.applicationContext
+        piper = SherpaTts(File(ModelStore.root(app), "espeak-ng-data"), { Cfg.speedPct(app) / 100f }) { l -> ModelStore.voiceDir(app, l) }
+        sys = SystemTtsEngine(app)
+        ttsObj = RouterTts(app, piper!!, sys!!); tts = ttsObj!!
+    }
 
     @Synchronized fun init(ctx: Context) {
-        val size = Cfg.whisper(ctx)
-        if (sttKey != size) { stt = SherpaStt(File(ModelStore.root(ctx), "whisper"), size); sttKey = size }
+        val app = ctx.applicationContext
+        val size = Cfg.whisper(app)
+        if (sttKey != size) {
+            sttObj?.release(); sttObj = null; sttKey = null
+            sttObj = SherpaStt(File(ModelStore.root(app), "whisper"), size); sttKey = size
+        }
+        stt = sttObj!!
         if (!::translator.isInitialized) translator = MlKitTranslator()
-        if (!::tts.isInitialized) tts = SherpaTts(File(ModelStore.root(ctx), "espeak-ng-data"),
-            { Cfg.speedPct(ctx) / 100f }) { l -> ModelStore.voiceDir(ctx, l) }
+        initTts(app)
+    }
+
+    @Synchronized fun release() {
+        runCatching { sttObj?.release() }; sttObj = null; sttKey = null
+        runCatching { piper?.release() }; piper = null
+        runCatching { sys?.shutdown() }; sys = null; ttsObj = null
     }
 }
 
@@ -34,6 +67,7 @@ class SherpaStt(dir: File, size: String) : Stt {
         val r = rec.getResult(st); st.release()
         return r.text.trim() to r.lang.replace(Regex("[^a-zA-Z-]"), "").ifBlank { hint ?: "en" }
     }
+    fun release() = rec.release()
 }
 
 class MlKitTranslator : Translator {
@@ -49,7 +83,7 @@ class MlKitTranslator : Translator {
     }
 }
 
-/** Plays at the voice's NATIVE sample rate (no resampling => clean sound). */
+/** Piper voices at their NATIVE sample rate (no resampling). */
 class SherpaTts(private val espeak: File, private val speed: () -> Float, private val voiceDir: (String) -> File) : Tts {
     private val cache = HashMap<String, OfflineTts>()
     private fun engine(lang: String): OfflineTts {
@@ -65,6 +99,81 @@ class SherpaTts(private val espeak: File, private val speed: () -> Float, privat
         val a = engine(lang).generate(text, sid = 0, speed = speed())
         var peak = 0f; for (x in a.samples) peak = maxOf(peak, kotlin.math.abs(x))
         val gain = if (peak > 0.001f) (0.95f / peak).coerceIn(0.5f, 8f) else 1f     // normalise loudness
-        return Audio(ShortArray(a.samples.size) { (a.samples[it] * gain).coerceIn(-1f, 1f).times(32767).toInt().toShort() }, a.sampleRate)
+        return Audio(ShortArray(a.samples.size) { (a.samples[it] * gain).coerceIn(-1f, 1f).times(32767).toInt().toShort() },
+            a.sampleRate, "Piper")
+    }
+    fun release() { cache.values.forEach { runCatching { it.release() } }; cache.clear() }
+}
+
+/** The phone's own speech engine (Google / Samsung): always available fallback, also selectable as a voice. */
+class SystemTtsEngine(private val ctx: Context) {
+    private var tts: TextToSpeech? = null
+
+    private suspend fun ensure(): TextToSpeech {
+        tts?.let { return it }
+        val d = CompletableDeferred<Boolean>()
+        val t = TextToSpeech(ctx) { st -> d.complete(st == TextToSpeech.SUCCESS) }
+        if (withTimeoutOrNull(8000) { d.await() } != true) {
+            runCatching { t.shutdown() }
+            throw IllegalStateException("системный синтезатор речи не запустился")
+        }
+        tts = t; return t
+    }
+
+    suspend fun synth(text: String, lang: String): Audio {
+        val t = ensure()
+        val r = t.setLanguage(Locale.forLanguageTag(lang))
+        if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED)
+            throw IllegalStateException("в системном синтезаторе нет языка $lang (Настройки → Общие → Синтез речи)")
+        val want = Cfg.voiceId(ctx, lang)?.removePrefix("sys")?.removePrefix(":")
+        if (!want.isNullOrBlank()) t.voices?.firstOrNull { it.name == want }?.let { t.setVoice(it) }
+        t.setSpeechRate(Cfg.speedPct(ctx) / 100f)
+        val f = File(ctx.cacheDir, "sys_tts.wav"); f.delete()
+        val done = CompletableDeferred<Boolean>(); val id = "b" + System.nanoTime()
+        t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(u: String?) {}
+            override fun onDone(u: String?) { if (u == id) done.complete(true) }
+            override fun onError(u: String?) { if (u == id) done.complete(false) }
+            override fun onError(u: String?, code: Int) { if (u == id) done.complete(false) }
+        })
+        if (t.synthesizeToFile(text, Bundle(), f, id) != TextToSpeech.SUCCESS) throw IllegalStateException("синтезатор отклонил запрос")
+        if (withTimeoutOrNull(25000) { done.await() } != true) throw IllegalStateException("системный синтез не завершился")
+        return readWav(f)
+    }
+
+    private fun readWav(f: File): Audio {
+        val b = f.readBytes()
+        require(b.size > 44) { "системный синтезатор вернул пустой файл" }
+        val bb = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
+        var p = 12; var rate = 22050; var ch = 1; var bits = 16; var off = -1; var len = 0
+        while (p + 8 <= b.size) {
+            val id = String(b, p, 4); val l = bb.getInt(p + 4)
+            if (id == "fmt ") { ch = bb.getShort(p + 10).toInt(); rate = bb.getInt(p + 12); bits = bb.getShort(p + 22).toInt() }
+            else if (id == "data") { off = p + 8; len = if (l <= 0 || off + l > b.size) b.size - off else l; break }
+            p += 8 + l + (l and 1)
+        }
+        require(off >= 0 && bits == 16 && ch >= 1) { "неподдерживаемый формат звука системного синтезатора" }
+        val n = len / 2 / ch
+        val pcm = ShortArray(n) { i ->
+            if (ch == 1) bb.getShort(off + i * 2)
+            else ((bb.getShort(off + i * 2 * ch).toInt() + bb.getShort(off + i * 2 * ch + 2).toInt()) / 2).toShort()
+        }
+        var peak = 0; for (s in pcm) peak = maxOf(peak, kotlin.math.abs(s.toInt()))
+        val gain = if (peak > 100) (30000f / peak).coerceIn(0.5f, 6f) else 1f
+        return Audio(ShortArray(n) { (pcm[it] * gain).toInt().coerceIn(-32768, 32767).toShort() }, rate, "системный голос")
+    }
+
+    fun shutdown() { runCatching { tts?.shutdown() }; tts = null }
+}
+
+/** Chosen voice -> its engine. If a Piper voice gives silence or fails, the phone's own voice speaks instead. */
+class RouterTts(private val ctx: Context, private val piper: SherpaTts, private val sys: SystemTtsEngine) : Tts {
+    override suspend fun synth(text: String, lang: String): Audio {
+        val id = Cfg.voiceId(ctx, lang)
+        if (id != null && id.startsWith("sys")) return sys.synth(text, lang)
+        val a = runCatching { piper.synth(text, lang) }.getOrNull()
+        if (a != null && a.pcm.size > a.rate / 10 && peakOf(a) > 300) return a
+        val s = sys.synth(text, lang)
+        return Audio(s.pcm, s.rate, "системный голос (Piper не дал звук)")
     }
 }

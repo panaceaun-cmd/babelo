@@ -37,6 +37,7 @@ class GestureService : AccessibilityService() {
         instance = this
         prefs = getSharedPreferences("b", MODE_PRIVATE)
         prefs.registerOnSharedPreferenceChangeListener(listener)
+        if (prefs.getBoolean("bubble", false)) FloatingButton.show(this)     // comes back by itself after any restart
         getSystemService(AudioManager::class.java).registerAudioPlaybackCallback(audioCb, h)
         refresh()
     }

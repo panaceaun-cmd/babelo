@@ -14,7 +14,7 @@ import kotlin.math.abs
 
 interface Stt { suspend fun transcribe(pcm: ShortArray, rate: Int, hint: String?): Pair<String, String> } // text, lang
 interface Translator { suspend fun translate(text: String, from: String, to: String): String }
-class Audio(val pcm: ShortArray, val rate: Int)
+class Audio(val pcm: ShortArray, val rate: Int, val src: String = "")
 interface Tts { suspend fun synth(text: String, lang: String): Audio }
 
 /**
@@ -39,6 +39,7 @@ class TranslateService : Service() {
     private var recRef: AudioRecord? = null
     private val dub by lazy { DubPlayer(this) }
     private var mutedVol = -1
+    private var releaseJob: Job? = null
 
     private fun notifyState() {
         GestureService.instance?.refresh()
@@ -97,6 +98,7 @@ class TranslateService : Service() {
     private fun chunks(t: String) = t.split(Regex("(?<=[.!?…。！？])\\s+")).filter { it.isNotBlank() }
 
     private fun startTranslating() {
+        releaseJob?.cancel()
         targetLang = Cfg.targetLang(this); sourceLang = Cfg.sourceLang(this)
         SubtitleOverlay.enabled = true
         SubtitleOverlay.show(this, "Babelo: перевод включён", 2500)
@@ -147,9 +149,11 @@ class TranslateService : Service() {
                     val endPos = MediaBridge.position(player)
                     MediaBridge.pause(this@TranslateService, player)
                     val (text, lang) = stt.transcribe(pcm, RATE, sourceLang)
-                    if (text.isBlank() || lang == targetLang) { MediaBridge.play(this@TranslateService, player); continue }
+                    val secs = pcm.size / RATE.toFloat()
+                    // empty, already in target language, or a Whisper "hallucination" (far too much text for the sound)
+                    if (text.isBlank() || lang == targetLang || text.length > secs * 25 + 40) { MediaBridge.play(this@TranslateService, player); continue }
                     SubtitleOverlay.show(this@TranslateService, "⏳ перевод…")
-                    val tr = translator.translate(text, lang, targetLang)
+                    val tr = translator.translate(text, lang, targetLang).let { if (it.length > 500) it.take(500) else it }
 
                     // synthesize sentence by sentence; playback starts as soon as the FIRST sentence is ready
                     val q = Channel<Audio>(2)
@@ -187,7 +191,10 @@ class TranslateService : Service() {
         runCatching { recRef?.stop(); recRef?.release() }; recRef = null
         restoreVolume(); dub.release()
         SubtitleOverlay.enabled = false; SubtitleOverlay.hide(this); MenuOverlay.hide(this)
-        if (was) { notifyState(); updateNotif("Babelo готов — нажмите кнопку или сделайте жест") }
+        if (was) {
+            notifyState(); updateNotif("Babelo готов — нажмите кнопку или сделайте жест")
+            releaseJob = scope.launch { delay(180_000); if (!running) Engines.release() }   // free memory when idle
+        }
     }
 
     private fun quit() {
@@ -199,11 +206,11 @@ class TranslateService : Service() {
     }
 
     override fun onBind(i: Intent?): IBinder? = null
-    override fun onDestroy() { restoreVolume(); armed = false; running = false; scope.cancel() }
+    override fun onDestroy() { restoreVolume(); armed = false; running = false; scope.cancel(); Engines.release() }
 }
 
 /** Streams dubbing audio at its native sample rate and waits until it has really finished playing. */
-private class DubPlayer(private val ctx: android.content.Context) {
+class DubPlayer(private val ctx: android.content.Context) {
     private var track: AudioTrack? = null
     private var rate = 0
     private var frames = 0L
@@ -214,7 +221,7 @@ private class DubPlayer(private val ctx: android.content.Context) {
             first = false
             var peak = 0; for (s in a.pcm) peak = maxOf(peak, abs(s.toInt()))
             ctx.getSharedPreferences("b", android.content.Context.MODE_PRIVATE).edit().putString("dub_info",
-                "канал ${Cfg.dubChannel(ctx)}, ${a.rate} Гц, ${a.pcm.size * 1000 / a.rate / 1000.0} с, пик $peak из 32767").apply()
+                "${a.src}, канал ${Cfg.dubChannel(ctx)}, ${a.rate} Гц, ${a.pcm.size * 1000 / a.rate / 1000.0} с, пик $peak из 32767").apply()
         }
         if (track == null || rate != a.rate) {
             release(); rate = a.rate
@@ -231,7 +238,12 @@ private class DubPlayer(private val ctx: android.content.Context) {
                 .setBufferSizeInBytes(rate * 2 * 8).setTransferMode(AudioTrack.MODE_STREAM).build()
             track!!.setVolume(1f); track!!.play(); frames = 0
         }
-        track!!.write(a.pcm, 0, a.pcm.size); frames += a.pcm.size
+        val g = Cfg.dubVolPct(ctx) / 100f                                  // live setting from the menus
+        track!!.setVolume(g.coerceAtMost(1f))
+        val pcm = if (g > 1.01f)                                           // above 100 %: boost with soft limiting
+            ShortArray(a.pcm.size) { (kotlin.math.tanh(a.pcm[it] / 32768.0 * g) / kotlin.math.tanh(g.toDouble()) * 32767).toInt().toShort() }
+        else a.pcm
+        track!!.write(pcm, 0, pcm.size); frames += pcm.size
     }
     suspend fun finish() {
         val t = track ?: run { first = true; return }

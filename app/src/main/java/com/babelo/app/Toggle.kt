@@ -15,7 +15,7 @@ object Toggle {
 
     fun needsConsent() = !TranslateService.armed && TranslateService.projectionData == null
 
-    fun consentIntent(c: Context) = Intent(c, MainActivity::class.java).putExtra("consent", true)
+    fun consentIntent(c: Context) = Intent(c, ConsentActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
 
     fun fire(c: Context, windowMs: Long = 450) {

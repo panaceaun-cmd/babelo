@@ -37,8 +37,9 @@ object ModelStore {
     private fun whisperOk(c: Context) = whisperFiles(Cfg.whisper(c)).all { File(root(c), "whisper/$it").length() > 0 }
     private fun voiceOk(c: Context, l: String) =
         File(voiceDir(c, l), "model.onnx").exists() && File(root(c), "espeak-ng-data").exists()
+    fun isSystemVoice(c: Context, lang: String) = Cfg.voiceId(c, lang)?.startsWith("sys") == true
     fun missing(c: Context, lang: String) = buildList {
-        if (!whisperOk(c)) add("whisper"); if (!voiceOk(c, lang)) add("voice_$lang")
+        if (!whisperOk(c)) add("whisper"); if (!isSystemVoice(c, lang) && !voiceOk(c, lang)) add("voice_$lang")
     }
 
     /** Blocking; run on a background thread. onProgress(percent, label). */

@@ -43,20 +43,25 @@ object MenuOverlay {
             }
             panel.addView(t); panel.addView(sb)
         }
-        panel.addView(label("Babelo — перевод идёт").apply { textSize = 17f; typeface = Typeface.DEFAULT_BOLD })
+        val header = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        header.addView(label("Babelo — перевод идёт").apply { textSize = 17f; typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, 0) },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(TextView(ctx).apply {                                   // ✕ top right: fold the menu away
+            text = "✕"; textSize = 22f; setTextColor(Color.WHITE); setPadding(dp(16), dp(4), dp(4), dp(4))
+            setOnClickListener { hide(ctx) }
+        })
+        panel.addView(header)
         slider("Слушать фразу", 2, 15, "phrase_sec", 5) { "$it с" }
         slider("Пауза конца фразы", 200, 1000, "pause_ms", 400) { "$it мс" }
         slider("Скорость озвучки", 70, 150, "speed_pct", 100) { "$it %" }
+        slider("Громкость перевода", 10, 200, "dub_vol", 100) { "$it %" }
         val chNames = listOf("Звук озвучки: медиа", "Звук озвучки: будильник (оригинал глушится)", "Звук озвучки: связь")
         val ch = button(chNames[Cfg.dubChannel(ctx).coerceIn(0, 2)]) {}
         ch.setOnClickListener { val n = (Cfg.dubChannel(ctx) + 1) % 3; p.edit().putInt("dub_ch", n).apply(); ch.text = chNames[n] }
         panel.addView(ch)
-        panel.addView(button("Выключить перевод") { Toggle.stopNow(ctx) })
         panel.addView(button("Все настройки") {
             hide(ctx); ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         })
-        panel.addView(button("Полностью выключить (забыть разрешение)") { Toggle.quit(ctx) })
-        panel.addView(button("Закрыть меню ✕") { hide(ctx) })
 
         val lp = WindowManager.LayoutParams(dp(300), WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,

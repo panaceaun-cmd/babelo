@@ -1,6 +1,11 @@
 package com.babelo.app
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
+import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
+import kotlinx.coroutines.runBlocking
 import android.app.StatusBarManager
 import android.content.ComponentName
 import android.content.Intent
@@ -18,6 +23,9 @@ import android.widget.*
 /** Settings screen. Everything is saved instantly. Also re-requests capture consent (Android 14+: one-time token). */
 class MainActivity : Activity() {
     private lateinit var info: TextView
+    private var probe: TextToSpeech? = null
+    private var sysVoices: List<Voice> = emptyList()
+    private var voiceIds: List<String> = emptyList()
     private lateinit var p: SharedPreferences
     private val langs = linkedMapOf("Авто" to null, "English" to "en", "Русский" to "ru", "Español" to "es",
         "Deutsch" to "de", "Français" to "fr", "中文" to "zh", "日本語" to "ja", "العربية" to "ar", "हिन्दी" to "hi",
@@ -67,17 +75,21 @@ class MainActivity : Activity() {
         var voiceLang = ""
         fun fillVoices() {
             val code = langs[dst.selectedItem as String] ?: "ru"
-            val list = ModelStore.VOICES[code] ?: return
             voiceLang = code
-            voice.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, list.map { it.label })
-            voice.setSelection(list.indexOfFirst { it.id == Cfg.voiceId(this, code) }.coerceAtLeast(0))
+            val labels = ArrayList<String>(); val ids = ArrayList<String>()
+            (ModelStore.VOICES[code] ?: emptyList()).forEach { labels += "Piper: " + it.label; ids += it.id }
+            labels += "Системный голос телефона (по умолчанию)"; ids += "sys"
+            sysVoices.filter { it.locale.language == code }.forEach { labels += "Системный: " + it.name; ids += "sys:" + it.name }
+            voiceIds = ids
+            voice.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
+            voice.setSelection(ids.indexOf(Cfg.voiceId(this, code) ?: ids[0]).coerceAtLeast(0))
         }
         src.onPick { i -> p.edit().putString("src", names[i]).also { e -> langs[names[i]]?.let { e.putString("src_code", it) } ?: e.remove("src_code") }.apply() }
         dst.onPick { i ->
             p.edit().putString("dst", targets[i]).putString("dst_code", langs[targets[i]]).apply(); fillVoices()
         }
         wh.onPick { i -> p.edit().putString("whisper", whisperLabels.values.toList()[i]).apply() }
-        voice.onPick { i -> ModelStore.VOICES[voiceLang]?.getOrNull(i)?.let { p.edit().putString("voice_$voiceLang", it.id).apply() } }
+        voice.onPick { i -> voiceIds.getOrNull(i)?.let { p.edit().putString("voice_$voiceLang", it).apply() } }
 
         val dubSp = spinnerOf(listOf("Медиа (громкость медиа) — рекомендую", "Будильник (оригинал глушится, громкость будильника)",
             "Связь (громкость звонка)"), Cfg.dubChannel(this))
@@ -85,7 +97,15 @@ class MainActivity : Activity() {
         val status = TextView(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(48, 96, 48, 48)
-            addView(TextView(this@MainActivity).apply { text = "Babelo"; textSize = 28f })
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
+                addView(TextView(this@MainActivity).apply { text = "Babelo"; textSize = 28f },
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(TextView(this@MainActivity).apply {                    // ✕ top right: minimise the app
+                    text = "✕"; textSize = 28f; setPadding(32, 8, 8, 8)
+                    setOnClickListener { moveTaskToBack(true) }
+                })
+            })
             this@MainActivity.info = TextView(this@MainActivity).also { addView(it) }
             addView(tv("Язык оригинала")); addView(src)
             addView(tv("Перевод на")); addView(dst)
@@ -95,6 +115,7 @@ class MainActivity : Activity() {
             addView(slider("Слушать фразу не дольше", 2, 15, "phrase_sec", 5) { "$it с" })
             addView(slider("Пауза, после которой фраза считается законченной", 200, 1000, "pause_ms", 400) { "$it мс" })
             addView(slider("Скорость озвучки", 70, 150, "speed_pct", 100) { "$it %" })
+            addView(slider("Громкость перевода", 10, 200, "dub_vol", 100) { "$it %" })
 
             addView(tv("— Запуск перевода —"))
             addView(btn("Добавить плитку «Babelo» в быстрые настройки (без задержки касаний)") {
@@ -140,7 +161,15 @@ class MainActivity : Activity() {
                 }.start()
             })
             addView(status)
-            addView(btn("Полностью выключить Babelo (забыть разрешение на захват)") { Toggle.quit(this@MainActivity) })
+            addView(btn("Проверить голос (произнести тестовую фразу)") {
+                val t = langs[dst.selectedItem as String] ?: "ru"
+                status.text = "Проверка голоса…"
+                Thread {
+                    val msg = try { runBlocking { VoiceTest.run(applicationContext, t) } }
+                              catch (e: Throwable) { "Ошибка: ${e.javaClass.simpleName}: ${e.message}" }
+                    runOnUiThread { status.text = msg }
+                }.start()
+            })
             addView(btn("4. Разрешить захват звука и показать кнопку") {
                 if (p.getBoolean("bubble", false)) FloatingButton.show(this@MainActivity)
                 askConsent()
@@ -148,7 +177,15 @@ class MainActivity : Activity() {
         }
         setContentView(ScrollView(this).apply { addView(root, ViewGroup.LayoutParams(-1, -2)) })
         fillVoices()
+        probe = TextToSpeech(this) { st ->
+            if (st == TextToSpeech.SUCCESS) {
+                sysVoices = runCatching { probe?.voices?.filter { !it.features.contains("notInstalled") }?.sortedBy { it.name } }.getOrNull() ?: emptyList()
+                runOnUiThread { fillVoices() }
+            }
+        }
     }
+
+    override fun onDestroy() { probe?.shutdown(); super.onDestroy() }
 
     override fun onResume() { super.onResume(); refreshInfo() }
 
@@ -159,8 +196,27 @@ class MainActivity : Activity() {
         info.text = "Служба Babelo: " + (if (on) "включена" else "ВЫКЛЮЧЕНА — нужна только для жеста") +
             "\nЖест: " + p.getString("gesture_status", "—") +
             "\nОзвучка: " + p.getString("dub_info", "ещё не звучала") +
-            "\nПоследняя ошибка: " + p.getString("last_error", "нет")
+            "\nПоследняя ошибка: " + p.getString("last_error", "нет") +
+            "\nПоследний сбой процесса: " + exitInfo() +
+            "\nПоследний Java-сбой: " + p.getString("last_crash", "нет")
     }
+
+    private fun exitInfo(): String = runCatching {
+        val l = getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(packageName, 0, 6)
+        val e = l.firstOrNull { it.reason != ApplicationExitInfo.REASON_USER_REQUESTED && it.reason != ApplicationExitInfo.REASON_EXIT_SELF &&
+            it.reason != ApplicationExitInfo.REASON_PACKAGE_UPDATED } ?: return@runCatching "нет"
+        val name = when (e.reason) {
+            ApplicationExitInfo.REASON_CRASH -> "краш Java"
+            ApplicationExitInfo.REASON_CRASH_NATIVE -> "нативный краш (движок речи)"
+            ApplicationExitInfo.REASON_LOW_MEMORY -> "убито: мало памяти"
+            ApplicationExitInfo.REASON_ANR -> "зависание (ANR)"
+            ApplicationExitInfo.REASON_SIGNALED -> "убито сигналом"
+            ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "слишком много ресурсов"
+            ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "смена разрешений"
+            else -> "код ${e.reason}"
+        }
+        "$name, ${java.text.SimpleDateFormat("dd.MM HH:mm").format(java.util.Date(e.timestamp))}, память ${e.rss / 1024} МБ ${e.description ?: ""}"
+    }.getOrDefault("нет данных")
 
     private fun askConsent() {
         val mp = getSystemService(MediaProjectionManager::class.java)
