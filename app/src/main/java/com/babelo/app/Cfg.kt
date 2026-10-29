@@ -15,6 +15,9 @@ object Cfg {
     fun dubChannel(c: Context) = p(c).getInt("dub_ch", 1)             // 0 media, 1 alarm (original silenced), 2 communication
     fun dubVolPct(c: Context) = p(c).getInt("dub_vol", 100)          // volume of the dubbing, %
     fun pauseVideo(c: Context) = p(c).getBoolean("pause_video", true)   // pause the video while a phrase is translated
+    fun syncSec(c: Context) = p(c).getInt("sync_sec", 60)             // length of one block of "synchronous translation"
+    fun threads(c: Context) = p(c).getInt("threads", 4)               // CPU threads of speech recognition
+    fun closed(c: Context) = p(c).getBoolean("closed", false)         // "full close": everything stays off until Babelo is opened
     fun keepReady(c: Context) = p(c).getBoolean("keep_ready", true)  // keep capture permission alive (ask only once)
     fun gestureWindowMs(c: Context) = p(c).getInt("gwin", 80)         // time allowed to put 3 fingers down
 }

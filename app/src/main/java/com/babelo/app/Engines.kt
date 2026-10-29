@@ -40,10 +40,10 @@ object Engines {
 
     @Synchronized fun init(ctx: Context) {
         val app = ctx.applicationContext
-        val size = Cfg.whisper(app)
-        if (sttKey != size) {
+        val size = Cfg.whisper(app); val key = "$size/${Cfg.threads(app)}"
+        if (sttKey != key) {
             sttObj?.release(); sttObj = null; sttKey = null
-            sttObj = SherpaStt(File(ModelStore.root(app), "whisper"), size); sttKey = size
+            sttObj = SherpaStt(File(ModelStore.root(app), "whisper"), size, Cfg.threads(app)); sttKey = key
         }
         stt = sttObj!!
         if (!::translator.isInitialized) translator = MlKitTranslator()
@@ -52,6 +52,7 @@ object Engines {
 
     fun isSystemVoice(ctx: Context, lang: String) = Cfg.voiceId(ctx, lang)?.startsWith("sys") == true
     suspend fun speakSystem(ctx: Context, text: String, lang: String) { initTts(ctx); sys!!.speak(text, lang) }
+    suspend fun sayNow(ctx: Context, text: String, lang: String, rate: Float) { initTts(ctx); sys!!.say(text, lang, rate) }
     fun stopSpeaking() { runCatching { sys?.stop() } }
 
     @Synchronized fun release() {
@@ -61,14 +62,14 @@ object Engines {
     }
 }
 
-class SherpaStt(dir: File, size: String) : Stt {
+class SherpaStt(dir: File, size: String, threads: Int) : Stt {
     private val rec: OfflineRecognizer = OfflineRecognizer(config = OfflineRecognizerConfig(
         featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
         modelConfig = OfflineModelConfig(
             whisper = OfflineWhisperModelConfig(
                 encoder = File(dir, "$size-encoder.int8.onnx").path, decoder = File(dir, "$size-decoder.int8.onnx").path,
                 language = "", task = "transcribe"),          // "" = auto-detect language
-            tokens = File(dir, "$size-tokens.txt").path, numThreads = 4, provider = "cpu")))
+            tokens = File(dir, "$size-tokens.txt").path, numThreads = threads, provider = "cpu")))
     override suspend fun transcribe(pcm: ShortArray, rate: Int, hint: String?): Pair<String, String> {
         val st = rec.createStream()
         st.acceptWaveform(FloatArray(pcm.size) { pcm[it] / 32768f }, rate)
@@ -173,6 +174,22 @@ class SystemTtsEngine(private val ctx: Context) {
             if (ok == null) throw IllegalStateException("озвучка не завершилась за 60 с")
             if (!ok) throw IllegalStateException("системный синтезатор не смог озвучить фразу")
         } finally { if (!done.isCompleted) runCatching { t.stop() } }
+    }
+    /** Starts speaking at once and returns (the synchronous mode schedules phrases by video time). */
+    suspend fun say(text: String, lang: String, rate: Float) {
+        val t = ensure()
+        configure(t, lang)
+        t.setSpeechRate(rate)
+        val usage = when (Cfg.dubChannel(ctx)) {
+            1 -> android.media.AudioAttributes.USAGE_ALARM
+            2 -> android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION
+            else -> android.media.AudioAttributes.USAGE_MEDIA
+        }
+        t.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(usage)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+        val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, (Cfg.dubVolPct(ctx) / 100f).coerceIn(0.05f, 1f)) }
+        if (t.speak(text, TextToSpeech.QUEUE_FLUSH, params, "y" + System.nanoTime()) != TextToSpeech.SUCCESS)
+            throw IllegalStateException("синтезатор отклонил запрос")
     }
     fun stop() { runCatching { tts?.stop() } }
 

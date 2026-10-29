@@ -51,6 +51,14 @@ object MenuOverlay {
             setOnClickListener { hide(ctx) }
         })
         panel.addView(header)
+        fun syncText() = if (TranslateService.syncOn) "Синхронный перевод: ВКЛЮЧЁН (нажмите — выключить)" else "Синхронный перевод"
+        val sy = button(syncText()) {}
+        sy.setOnClickListener {
+            ctx.startService(Intent(ctx, TranslateService::class.java).setAction(TranslateService.ACTION_SYNC))
+            hide(ctx)                                                           // menu out of the way: the video is what matters
+        }
+        panel.addView(sy)
+        slider("Блок синхронного перевода", 20, 180, "sync_sec", 60) { "$it с" }
         slider("Слушать фразу", 2, 15, "phrase_sec", 5) { "$it с" }
         slider("Пауза конца фразы", 200, 1000, "pause_ms", 400) { "$it мс" }
         slider("Скорость озвучки", 70, 150, "speed_pct", 100) { "$it %" }
@@ -63,6 +71,7 @@ object MenuOverlay {
         val pv = button(pvText()) {}
         pv.setOnClickListener { p.edit().putBoolean("pause_video", !Cfg.pauseVideo(ctx)).apply(); pv.text = pvText() }
         panel.addView(pv)
+        panel.addView(button("Полное закрытие программы") { FullClose.run(ctx) })
         panel.addView(button("Все настройки") {
             hide(ctx); ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         })

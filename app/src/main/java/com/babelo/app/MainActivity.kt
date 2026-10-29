@@ -65,6 +65,9 @@ class MainActivity : Activity() {
         if (intent.getBooleanExtra("consent", false)) { askConsent(); return }
         requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.POST_NOTIFICATIONS), 2)
         p = Cfg.p(this)
+        p.edit().putBoolean("closed", false).apply()                    // opening Babelo wakes everything up again
+        GestureService.instance?.refresh()
+        if (p.getBoolean("bubble", false)) FloatingButton.show(this)
         val names = langs.keys.toList()
         val targets = names.drop(1).filter { langs[it] in ModelStore.VOICES }
 
@@ -107,11 +110,14 @@ class MainActivity : Activity() {
                 })
             })
             this@MainActivity.info = TextView(this@MainActivity).also { addView(it) }
+            addView(btn("Полное закрытие программы") { FullClose.run(this@MainActivity); finishAndRemoveTask() })
             addView(tv("Язык оригинала")); addView(src)
             addView(tv("Перевод на")); addView(dst)
             addView(tv("Голос озвучки")); addView(voice)
             addView(tv("Распознавание речи (модель)")); addView(wh)
             addView(tv("Звук озвучки (если тишина — попробуйте другой)")); addView(dubSp)
+            addView(slider("Блок синхронного перевода (кнопка в меню Babelo)", 20, 180, "sync_sec", 60) { "$it с" })
+            addView(slider("Потоки распознавания (больше — быстрее, но жарче и тяжелее)", 2, 8, "threads", 4) { "$it" })
             addView(slider("Слушать фразу не дольше", 2, 15, "phrase_sec", 5) { "$it с" })
             addView(slider("Пауза, после которой фраза считается законченной", 200, 1000, "pause_ms", 400) { "$it мс" })
             addView(slider("Скорость озвучки", 70, 150, "speed_pct", 100) { "$it %" })
@@ -200,7 +206,9 @@ class MainActivity : Activity() {
         if (!::info.isInitialized) return
         val on = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
             ?.contains(packageName) == true
+        val nl = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")?.contains(packageName) == true
         info.text = "Служба Babelo: " + (if (on) "включена" else "ВЫКЛЮЧЕНА — нужна только для жеста") +
+            "\nДоступ к уведомлениям: " + (if (nl) "включён" else "ВЫКЛЮЧЕН — без него нет синхронного перевода, паузы и перемотки") +
             "\nЖест: " + p.getString("gesture_status", "—") +
             "\nОзвучка: " + p.getString("dub_info", "ещё не звучала") +
             "\nСчётчики: " + p.getString("stats", "—") +

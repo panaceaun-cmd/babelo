@@ -25,6 +25,6 @@ object FloatingButton {
         val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
-        ctx.getSystemService(WindowManager::class.java).addView(b, lp); v = b
+        try { ctx.getSystemService(WindowManager::class.java).addView(b, lp); v = b } catch (e: Exception) { }
     }
 }

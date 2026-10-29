@@ -2,6 +2,8 @@ package com.babelo.app
 
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 
 /**
@@ -20,6 +22,11 @@ object Toggle {
 
     fun fire(c: Context, windowMs: Long = 450) {
         val ctx = c.applicationContext
+        if (Cfg.closed(ctx)) {                                       // started again after a full close
+            Cfg.p(ctx).edit().putBoolean("closed", false).apply()
+            GestureService.instance?.refresh()
+            if (Cfg.p(ctx).getBoolean("bubble", false)) FloatingButton.show(ctx)
+        }
         val now = SystemClock.uptimeMillis()
         val quick = now - lastFire < windowMs
         lastFire = now
@@ -45,5 +52,23 @@ object Toggle {
     fun quit(c: Context) {
         MenuOverlay.hide(c)
         c.startService(Intent(c, TranslateService::class.java).setAction(TranslateService.ACTION_QUIT))
+    }
+}
+
+/** "Полное закрытие программы": every icon/overlay/notification is removed and all work stops. */
+object FullClose {
+    fun run(c: Context) {
+        val ctx = c.applicationContext
+        Cfg.p(ctx).edit().putBoolean("closed", true).commit()          // gesture and the 🌐 button stay off until Babelo is opened again
+        MenuOverlay.hide(ctx)
+        FloatingButton.hide(ctx)
+        SubtitleOverlay.enabled = false; SubtitleOverlay.hide(ctx)
+        if (TranslateService.running || TranslateService.armed)          // stops translation, capture permission, notification
+            runCatching { ctx.startService(Intent(ctx, TranslateService::class.java).setAction(TranslateService.ACTION_QUIT)) }
+        GestureService.instance?.refresh()
+        Handler(Looper.getMainLooper()).postDelayed({                    // then the whole process ends (memory freed)
+            Duck.restore(ctx); Engines.release()
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }, 700)
     }
 }

@@ -12,6 +12,8 @@ import android.service.quicksettings.TileService
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 interface Stt { suspend fun transcribe(pcm: ShortArray, rate: Int, hint: String?): Pair<String, String> } // text, lang
@@ -21,7 +23,7 @@ interface Tts { suspend fun synth(text: String, lang: String): Audio }
 
 /** Growable sample buffer (no boxing, no garbage per audio block). */
 private class ShortBuf {
-    var a = ShortArray(TranslateService.RATE * 20); var n = 0
+    var a = ShortArray(TranslateService.RATE * 30); var n = 0
     fun add(m: ShortArray) {
         if (n + m.size > a.size) a = a.copyOf(maxOf(a.size * 2, n + m.size))
         System.arraycopy(m, 0, a, n, m.size); n += m.size
@@ -30,17 +32,23 @@ private class ShortBuf {
     fun toArray() = a.copyOf(n)
 }
 
+/** One translated phrase of the synchronous mode, with its place in the video (milliseconds). */
+private class SyncItem(val start: Long, val end: Long, val text: String)
+
 /**
  * Two levels:  "armed" = capture permission alive (asked once, quiet notification);
  *              "running" = actually translating (started/stopped instantly, no dialog).
+ * Modes:  normal (phrase by phrase)  and  "synchronous" (a block of the video is prepared first, then played with the dub).
  */
 class TranslateService : Service() {
     companion object {
-        const val ACTION_START = "start"; const val ACTION_STOP = "stop"; const val ACTION_QUIT = "quit"
+        const val ACTION_START = "start"; const val ACTION_STOP = "stop"; const val ACTION_QUIT = "quit"; const val ACTION_SYNC = "sync"
+        const val PH_OFF = 0; const val PH_PREP = 1; const val PH_PLAY = 2
         const val RATE = 16000              // what Whisper uses
         const val CAP = 48000               // playback capture only supports stereo at 44.1/48 kHz
         @Volatile var running = false
         @Volatile var armed = false
+        @Volatile var syncOn = false
         var projectionData: Intent? = null  // filled by the consent window after the one-time consent
         var projectionCode = 0
         var targetLang = "ru"; var sourceLang: String? = null // null = auto-detect
@@ -48,13 +56,21 @@ class TranslateService : Service() {
     }
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private var job: Job? = null
+    private var syncJob: Job? = null
     private var projection: MediaProjection? = null
     private var recRef: AudioRecord? = null
     private val dub by lazy { DubPlayer(this) }
     private var releaseJob: Job? = null
     @Volatile private var paused = false            // true while WE have paused the video
     private var playerRef: MediaController? = null
-    // counters: 0 heard, 1 recognised, 2 translated, 3 spoken, 4 errors, 5 empty, 6 same language, 7 junk/unsupported
+    private var seekableRef = false
+    @Volatile private var phase = PH_OFF
+    @Volatile private var gate = false              // true = captured sound is thrown away (our own dubbing / replay is playing)
+    private val syncItems = CopyOnWriteArrayList<SyncItem>()
+    private val pending = AtomicInteger(0)          // phrases of the prepared block still being translated
+    private val loudFrames = AtomicInteger(0)
+    private class Phrase(val pcm: ShortArray, val startPos: Long?, val endPos: Long?, val t: Long, val prep: Boolean)
+    // counters: 0 heard, 1 recognised, 2 translated, 3 spoken, 4 errors, 5 empty, 6 same language, 7 junk/unsupported, 8 stale
     private val st = IntArray(9)
 
     private fun pauseVid(p: MediaController?) { MediaBridge.pause(this, p); paused = true }
@@ -67,6 +83,8 @@ class TranslateService : Service() {
         last?.let { e.putString("last_phrase", it) }
         e.apply()
     }
+    private fun lastError(t: Throwable) =
+        getSharedPreferences("b", MODE_PRIVATE).edit().putString("last_error", "${t.javaClass.simpleName}: ${t.message}").apply()
 
     private fun notifyState() {
         GestureService.instance?.refresh()
@@ -83,14 +101,11 @@ class TranslateService : Service() {
     private fun updateNotif(text: String) =
         runCatching { getSystemService(NotificationManager::class.java).notify(1, notif(text)) }
 
-    private fun restoreVolume() {
-        Duck.restore(this)
-    }
+    private fun restoreVolume() { Duck.restore(this) }
 
     /** Fatal error only (capture dead etc.): remember it, tell the user, switch translation off — and RESUME the video. */
     private fun fail(t: Throwable) {
-        getSharedPreferences("b", MODE_PRIVATE).edit()
-            .putString("last_error", "${t.javaClass.simpleName}: ${t.message}").apply()
+        lastError(t)
         runCatching { stopTranslating() }
         if (!armed) runCatching { quit() }
         SubtitleOverlay.show(this, "Babelo остановлен: ${t.message ?: t.javaClass.simpleName}".take(120), 6000, true)
@@ -100,6 +115,7 @@ class TranslateService : Service() {
         when (i?.action) {
             ACTION_QUIT -> { quit(); return START_NOT_STICKY }
             ACTION_STOP -> { stopTranslating(); if (!Cfg.keepReady(this)) quit(); return START_NOT_STICKY }
+            ACTION_SYNC -> { toggleSync(); return START_NOT_STICKY }
         }
         if (running) return START_NOT_STICKY
         try {
@@ -128,11 +144,8 @@ class TranslateService : Service() {
 
     private fun chunks(t: String) = t.split(Regex("(?<=[.!?…。！？])\\s+")).filter { it.isNotBlank() }
 
-    private class Phrase(val pcm: ShortArray, val startPos: Long?, val endPos: Long?, val t: Long)
-    @Volatile private var gate = false            // true = captured sound is thrown away (dubbing / replay is playing)
-
     private fun startTranslating() {
-        releaseJob?.cancel(); st.fill(0); saveStats("—"); gate = false
+        releaseJob?.cancel(); st.fill(0); saveStats("—"); gate = false; phase = PH_OFF; syncOn = false
         targetLang = Cfg.targetLang(this); sourceLang = Cfg.sourceLang(this)
         SubtitleOverlay.enabled = true
         SubtitleOverlay.show(this, "Babelo: перевод включён", 2500)
@@ -147,10 +160,9 @@ class TranslateService : Service() {
         val rec = AudioRecord.Builder().setAudioFormat(capFmt).setAudioPlaybackCaptureConfig(cfg)
             .setBufferSizeInBytes(CAP * 8).build()
         recRef = rec
-        val am = getSystemService(AudioManager::class.java)
         val player = MediaBridge.session(this)           // null without Notification access
         playerRef = player
-        val seekable = MediaBridge.canSeek(player)
+        seekableRef = MediaBridge.canSeek(player)
         MediaBridge.play(this, player)                    // the video starts by itself
         running = true; notifyState(); updateNotif("Babelo: перевод идёт")
 
@@ -164,19 +176,80 @@ class TranslateService : Service() {
             val eng = async { Engines.init(applicationContext); stt = Engines.stt; translator = Engines.translator; tts = Engines.tts }
             rec.startRecording()
             var loaded = false
+            val langHist = ArrayList<String>()
+            /** Auto language: very short phrases are often mis-detected, so follow the language of the last phrases. */
+            fun smoothLang(detected: String, secs: Float): String {
+                sourceLang?.let { return it }
+                val maj = langHist.groupingBy { it }.eachCount().maxByOrNull { it.value }
+                val res = if (secs < 4f && maj != null && maj.value >= 2) maj.key else detected
+                langHist.add(res); if (langHist.size > 5) langHist.removeAt(0)
+                return res
+            }
 
-            /** Everything that happens to ONE phrase. Any error here only skips this phrase. */
+            // ---- speaker: speaks translations one after another while the next phrase is already being recognised ----
+            class Say(val text: String, val t: Long)
+            val speakQ = Channel<Say>(Channel.UNLIMITED); val speakPending = AtomicInteger(0)
+            val speaker = launch {
+                for (s in speakQ) {
+                    try {
+                        if (System.currentTimeMillis() - s.t > 20000) { st[8]++; continue }
+                        if (Cfg.dubChannel(this@TranslateService) == 0) gate = true
+                        Duck.apply(this@TranslateService)
+                        SubtitleOverlay.show(this@TranslateService, s.text)
+                        Engines.speakSystem(this@TranslateService, s.text, targetLang)
+                        st[3]++; saveStats()
+                    } catch (e: CancellationException) { throw e
+                    } catch (t: Throwable) { st[4]++; lastError(t); saveStats()
+                    } finally {
+                        if (speakPending.decrementAndGet() == 0) {
+                            SubtitleOverlay.hide(this@TranslateService)
+                            restoreVolume()
+                            withContext(NonCancellable) { delay(400) }
+                            if (speakPending.get() == 0) gate = false
+                        }
+                    }
+                }
+            }
+
+            /** Synchronous mode, preparation: recognise + translate only (nothing is spoken). */
+            suspend fun prepare(ph: Phrase) {
+                try {
+                    if (!loaded) { eng.await(); loaded = true }
+                    val (text, detected) = stt.transcribe(ph.pcm, RATE, sourceLang)
+                    val secs = ph.pcm.size / RATE.toFloat()
+                    val from = smoothLang(detected, secs)
+                    when {
+                        text.isBlank() -> { st[5]++; return }
+                        from == targetLang -> { st[6]++; return }
+                        text.length > secs * 25 + 40 || !mlKitSupports(from) -> { st[7]++; return }
+                    }
+                    st[1]++
+                    val tr = withTimeoutOrNull(15000) { translator.translate(text, from, targetLang) }
+                        ?: throw IllegalStateException("перевод не ответил: нужен языковой пакет «$from» (интернет один раз)")
+                    val trc = cleanTts(if (tr.length > 500) tr.take(500) else tr)
+                    if (trc.none { it.isLetter() }) { st[7]++; return }
+                    st[2]++
+                    if (ph.startPos != null && ph.endPos != null) syncItems.add(SyncItem(ph.startPos, ph.endPos, trc))
+                    saveStats("[синхр.] [$from→$targetLang] ${text.take(40)} → ${trc.take(40)}")
+                } catch (e: CancellationException) { throw e
+                } catch (t: Throwable) { st[4]++; lastError(t); saveStats() }
+            }
+
+            /** Normal mode: everything that happens to ONE phrase. Any error here only skips this phrase. */
             suspend fun process(ph: Phrase) {
+                if (ph.prep) { try { prepare(ph) } finally { pending.decrementAndGet() }; return }
+                if (phase != PH_OFF) return                                      // synchronous mode owns the sound
                 if (System.currentTimeMillis() - ph.t > 25000) { st[8]++; saveStats("(фраза устарела, пропущена)"); return }
                 // pausing only makes sense for a player we control; radio / live streams / no access -> keep playing
                 val canPause = Cfg.pauseVideo(this@TranslateService) && player != null && ph.endPos != null
+                var pipelined = false
                 if (canPause) gate = true
                 try {
                     if (!loaded) { SubtitleOverlay.show(this@TranslateService, "Babelo: загрузка моделей…"); eng.await(); loaded = true }
                     if (canPause) pauseVid(player)
                     val (text, detected) = stt.transcribe(ph.pcm, RATE, sourceLang)
-                    val from = sourceLang ?: detected
                     val secs = ph.pcm.size / RATE.toFloat()
+                    val from = smoothLang(detected, secs)
                     when {
                         text.isBlank() -> { st[5]++; saveStats("(речь не распознана)"); return }
                         from == targetLang -> { st[6]++; saveStats("[$from] ${text.take(60)} — язык уже целевой, пропуск"); return }
@@ -193,13 +266,17 @@ class TranslateService : Service() {
                     st[2]++; saveStats("[$from→$targetLang] ${text.take(50)} → ${trc.take(50)}")
 
                     val direct = Engines.isSystemVoice(this@TranslateService, targetLang)
-                    val replay = canPause && seekable && ph.startPos != null && ph.endPos != null
+                    val replay = canPause && seekableRef && ph.startPos != null && ph.endPos != null
+                    if (!canPause && direct) {                                   // speed: the next phrase is recognised while this one is spoken
+                        pipelined = true
+                        speakPending.incrementAndGet(); speakQ.trySend(Say(trc, System.currentTimeMillis()))
+                        return
+                    }
                     // media channel: our dubbing would be captured too -> ignore sound meanwhile;
                     // other channels: the original is silenced completely (media stream to 0) while we speak
                     if (Cfg.dubChannel(this@TranslateService) == 0) gate = true
                     Duck.apply(this@TranslateService)
                     if (direct) {
-                        // the phone's own speech engine speaks by itself (its own audio path)
                         if (replay) { player?.transportControls?.seekTo(ph.startPos!!); playVid(player) }
                         SubtitleOverlay.show(this@TranslateService, trc)
                         Engines.speakSystem(this@TranslateService, trc, targetLang)
@@ -233,20 +310,20 @@ class TranslateService : Service() {
                     saveStats()
                 } catch (e: CancellationException) { throw e
                 } catch (t: Throwable) {                                  // one bad phrase must never stop the translation
-                    st[4]++
-                    getSharedPreferences("b", MODE_PRIVATE).edit().putString("last_error", "${t.javaClass.simpleName}: ${t.message}").apply()
-                    saveStats()
+                    st[4]++; lastError(t); saveStats()
                     dub.release()
                     SubtitleOverlay.show(this@TranslateService, "⚠ " + (t.message ?: t.javaClass.simpleName).take(80), 3500)
                 } finally {
-                    restoreVolume()
                     if (paused) playVid(player)                           // never leave the video frozen
-                    withContext(NonCancellable) { delay(400) }            // let the tail of our own sound pass
-                    gate = false
+                    if (!pipelined && speakPending.get() == 0) {
+                        restoreVolume()
+                        withContext(NonCancellable) { delay(400) }        // let the tail of our own sound pass
+                        if (speakPending.get() == 0 && phase == PH_OFF) gate = false
+                    }
                 }
             }
 
-            val queue = Channel<Phrase>(2, BufferOverflow.DROP_OLDEST)   // slow phone: keep only the newest phrases
+            val queue = Channel<Phrase>(64, BufferOverflow.DROP_OLDEST)   // stale phrases are dropped by age
             val consumer = launch { for (ph in queue) process(ph) }
             val raw = ShortArray(CAP / 10 * 2); val buf = ShortBuf()
             var silent = 0; var startPos: Long? = null
@@ -259,9 +336,12 @@ class TranslateService : Service() {
                     val m = toMono16k(raw, n)
                     var sum = 0L; for (x in m) sum += abs(x.toInt())
                     val loud = m.isNotEmpty() && sum / m.size > 400
-                    if (loud) { if (buf.n == 0) startPos = MediaBridge.position(player)?.minus(100); silent = 0 } else silent++
+                    val prep = phase == PH_PREP
+                    if (loud) { if (prep) loudFrames.incrementAndGet(); if (buf.n == 0) startPos = MediaBridge.position(player)?.minus(100); silent = 0 } else silent++
                     if (buf.n > 0 || loud) buf.add(m)
-                    val maxSamples = Cfg.phraseSec(this@TranslateService) * RATE        // live settings (menu sliders)
+                    // the prepared block uses longer phrases: fewer recogniser calls (faster) and more context (better)
+                    val maxSec = if (prep) maxOf(Cfg.phraseSec(this@TranslateService), 12) else Cfg.phraseSec(this@TranslateService)
+                    val maxSamples = maxSec * RATE
                     val pauseFrames = (Cfg.pauseMs(this@TranslateService) / 100).coerceAtLeast(1)
                     if (buf.n == 0 || (silent < pauseFrames && buf.n <= maxSamples)) continue
 
@@ -269,15 +349,105 @@ class TranslateService : Service() {
                     val pcm = buf.toArray(); buf.clear(); silent = 0
                     if (pcm.size < RATE * 4 / 10) continue                 // ignore short noises
                     st[0]++
-                    queue.trySend(Phrase(pcm, startPos, MediaBridge.position(player), System.currentTimeMillis()))
+                    if (queue.trySend(Phrase(pcm, startPos, MediaBridge.position(player), System.currentTimeMillis(), prep)).isSuccess && prep)
+                        pending.incrementAndGet()
                 }
-            } finally { consumer.cancel(); dub.release(); restoreVolume(); runCatching { rec.stop(); rec.release() } }
+            } finally { speaker.cancel(); consumer.cancel(); dub.release(); restoreVolume(); runCatching { rec.stop(); rec.release() } }
         }
+    }
+
+    // ================= synchronous translation =================
+    private fun toggleSync() {
+        if (!running) { if (!armed) stopSelf(); return }
+        if (syncOn) stopSync() else startSync()
+    }
+
+    private fun startSync() {
+        val p = playerRef
+        if (p == null || !seekableRef || MediaBridge.position(p) == null) {
+            SubtitleOverlay.show(this, "Синхронный перевод: нужен доступ к уведомлениям и плеер с перемоткой (YouTube подходит, радио и прямые эфиры — нет)", 7000, true)
+            return
+        }
+        syncOn = true
+        syncJob = scope.launch(CoroutineExceptionHandler { _, t -> lastError(t); syncCleanup() }) { syncLoop(p) }
+    }
+
+    private fun stopSync() { syncJob?.cancel(); syncJob = null; syncCleanup() }
+
+    private fun syncCleanup() {
+        syncOn = false; phase = PH_OFF; gate = false
+        Engines.stopSpeaking(); restoreVolume(); SubtitleOverlay.hide(this)
+        runCatching { MediaBridge.play(this, playerRef) }
+    }
+
+    private fun rateFor(item: SyncItem): Float {
+        val win = maxOf(1.0, (item.end - item.start) / 1000.0)
+        val need = (item.text.length / (13.0 * win)).toFloat()               // ~13 characters per second at normal speed
+        return maxOf(Cfg.speedPct(this) / 100f, need).coerceAtMost(2.2f)
+    }
+
+    /**
+     * Block by block: 1) the block is played silently once while it is recognised and translated,
+     * 2) it is rewound and played with ONLY the translation audible, every phrase starting exactly with the video.
+     */
+    private suspend fun syncLoop(player: MediaController) {
+        val blockMs = Cfg.syncSec(this) * 1000L
+        try {
+            while (true) {
+                val p0 = MediaBridge.position(player) ?: throw IllegalStateException("не удалось узнать позицию видео")
+                // ---- 1. preparation ----
+                syncItems.clear(); pending.set(0); loudFrames.set(0)
+                gate = false; phase = PH_PREP
+                Duck.apply(this); MediaBridge.play(this, player)
+                val t0 = System.currentTimeMillis(); var unmuted = false
+                while (true) {
+                    val pos = MediaBridge.position(player) ?: p0
+                    val pct = ((pos - p0) * 100 / blockMs).toInt().coerceIn(0, 100)
+                    SubtitleOverlay.show(this, "Синхронный перевод: подготовка $pct %")
+                    if (pos >= p0 + blockMs || System.currentTimeMillis() - t0 > blockMs * 2 + 30000) break
+                    if (!unmuted && pos - p0 > 6000 && loudFrames.get() == 0) { Duck.restore(this); unmuted = true }   // capture needs sound
+                    delay(400)
+                }
+                MediaBridge.pause(this, player)
+                var waited = 0
+                while (pending.get() > 0 && waited < 480) {
+                    SubtitleOverlay.show(this, "Синхронный перевод: перевожу, осталось фраз: ${pending.get()}")
+                    delay(250); waited++
+                }
+                // ---- 2. synchronous playback ----
+                val items = syncItems.sortedBy { it.start }
+                phase = PH_PLAY; gate = true
+                Duck.apply(this)
+                player.transportControls.seekTo(p0); MediaBridge.play(this, player)
+                withTimeoutOrNull(4000) { while ((MediaBridge.position(player) ?: 0L) > p0 + 3000) delay(50) }
+                SubtitleOverlay.hide(this)
+                var i = 0; var shown: SyncItem? = null
+                val limit = System.currentTimeMillis() + blockMs * 2 + 30000
+                while (true) {
+                    val pos = MediaBridge.position(player) ?: break
+                    if (pos >= p0 + blockMs || System.currentTimeMillis() > limit) break
+                    while (i < items.size && pos >= items[i].start - 250) {
+                        val item = items[i]; i++
+                        if (pos <= item.end) {                                   // phrases already passed are skipped
+                            shown = item
+                            SubtitleOverlay.show(this, item.text)
+                            Engines.sayNow(this, item.text, targetLang, rateFor(item))
+                        }
+                    }
+                    val s = shown
+                    if (s != null && pos > s.end + 300) { SubtitleOverlay.hide(this); shown = null }
+                    delay(40)
+                }
+                Engines.stopSpeaking(); SubtitleOverlay.hide(this)
+                st[3] += items.size; saveStats("синхронный блок: фраз ${items.size}")
+            }
+        } finally { syncCleanup() }
     }
 
     private fun stopTranslating() {
         val was = running
         running = false
+        stopSync()
         job?.cancel(); job = null
         runCatching { recRef?.stop(); recRef?.release() }; recRef = null
         restoreVolume(); dub.release(); Engines.stopSpeaking()
@@ -298,7 +468,7 @@ class TranslateService : Service() {
     }
 
     override fun onBind(i: Intent?): IBinder? = null
-    override fun onDestroy() { restoreVolume(); armed = false; running = false; scope.cancel(); Engines.release() }
+    override fun onDestroy() { restoreVolume(); armed = false; running = false; syncOn = false; scope.cancel(); Engines.release() }
 }
 
 /** Streams dubbing audio at its native sample rate and waits until it has really finished playing. */

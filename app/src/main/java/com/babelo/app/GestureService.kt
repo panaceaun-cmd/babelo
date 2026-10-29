@@ -24,7 +24,7 @@ class GestureService : AccessibilityService() {
     private var ctl: TouchInteractionController? = null
     private val h = Handler(Looper.getMainLooper())
     private lateinit var prefs: SharedPreferences
-    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, k -> if (k == "gesture") refresh() }
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, k -> if (k == "gesture" || k == "closed") refresh() }
     private val audioCb = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) { refresh() }
     }
@@ -37,7 +37,7 @@ class GestureService : AccessibilityService() {
         instance = this
         prefs = getSharedPreferences("b", MODE_PRIVATE)
         prefs.registerOnSharedPreferenceChangeListener(listener)
-        if (prefs.getBoolean("bubble", false)) FloatingButton.show(this)     // comes back by itself after any restart
+        if (prefs.getBoolean("bubble", false) && !Cfg.closed(this)) FloatingButton.show(this)     // comes back by itself after any restart
         getSystemService(AudioManager::class.java).registerAudioPlaybackCallback(audioCb, h)
         refresh()
     }
@@ -59,7 +59,7 @@ class GestureService : AccessibilityService() {
     fun refresh() {
         h.post {
             if (!::prefs.isInitialized) return@post
-            val enabled = prefs.getBoolean("gesture", false)
+            val enabled = prefs.getBoolean("gesture", false) && !Cfg.closed(this)
             if (enabled) failMsg = null
             val want = enabled && (TranslateService.running || mediaPlaying())
             if (want != active) {
