@@ -9,11 +9,12 @@ object Cfg {
     fun pauseMs(c: Context) = p(c).getInt("pause_ms", 400)            // silence that ends a phrase
     fun speedPct(c: Context) = p(c).getInt("speed_pct", 100)          // dubbing speed, %
     fun whisper(c: Context) = p(c).getString("whisper", "small") ?: "small"
-    fun voiceId(c: Context, lang: String): String? = p(c).getString("voice_$lang", null)
+    fun voiceId(c: Context, lang: String): String? = p(c).getString("voice_$lang", "sys")   // default: phone's own voice
     fun targetLang(c: Context) = p(c).getString("dst_code", "ru") ?: "ru"
     fun sourceLang(c: Context): String? = p(c).getString("src_code", null)
     fun dubChannel(c: Context) = p(c).getInt("dub_ch", 0)             // 0 media, 1 alarm, 2 communication
     fun dubVolPct(c: Context) = p(c).getInt("dub_vol", 100)          // volume of the dubbing, %
+    fun pauseVideo(c: Context) = p(c).getBoolean("pause_video", true)   // pause the video while a phrase is translated
     fun keepReady(c: Context) = p(c).getBoolean("keep_ready", true)  // keep capture permission alive (ask only once)
     fun gestureWindowMs(c: Context) = p(c).getInt("gwin", 80)         // time allowed to put 3 fingers down
 }

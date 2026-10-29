@@ -77,9 +77,9 @@ class MainActivity : Activity() {
             val code = langs[dst.selectedItem as String] ?: "ru"
             voiceLang = code
             val labels = ArrayList<String>(); val ids = ArrayList<String>()
-            (ModelStore.VOICES[code] ?: emptyList()).forEach { labels += "Piper: " + it.label; ids += it.id }
-            labels += "Системный голос телефона (по умолчанию)"; ids += "sys"
+            labels += "Системный голос телефона (по умолчанию, надёжнее)"; ids += "sys"
             sysVoices.filter { it.locale.language == code }.forEach { labels += "Системный: " + it.name; ids += "sys:" + it.name }
+            (ModelStore.VOICES[code] ?: emptyList()).forEach { labels += "Piper (экспериментально): " + it.label; ids += it.id }
             voiceIds = ids
             voice.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
             voice.setSelection(ids.indexOf(Cfg.voiceId(this, code) ?: ids[0]).coerceAtLeast(0))
@@ -142,6 +142,11 @@ class MainActivity : Activity() {
                 }
             })
 
+            addView(Switch(this@MainActivity).apply {
+                text = "Ставить видео на паузу на время перевода (для радио и прямых эфиров выключите)"
+                isChecked = Cfg.pauseVideo(this@MainActivity)
+                setOnCheckedChangeListener { _, c -> p.edit().putBoolean("pause_video", c).apply() }
+            })
             addView(Switch(this@MainActivity).apply {
                 text = "Не переспрашивать разрешение на захват звука (в шторке остаётся тихое уведомление «Babelo готов»)"
                 isChecked = Cfg.keepReady(this@MainActivity)

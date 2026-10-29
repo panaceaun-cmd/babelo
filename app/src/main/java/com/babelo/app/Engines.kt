@@ -16,6 +16,9 @@ import java.util.Locale
 
 fun mlKitSupports(tag: String) = TranslateLanguage.fromLanguageTag(tag) != null
 
+/** Keeps letters, digits and plain punctuation: odd symbols can upset speech engines. */
+fun cleanTts(t: String) = t.replace(Regex("[^\\p{L}\\p{N}\\s.,!?;:'\"()\\-–—…]"), " ").replace(Regex("\\s+"), " ").trim()
+
 fun peakOf(a: Audio): Int { var p = 0; for (s in a.pcm) p = maxOf(p, kotlin.math.abs(s.toInt())); return p }
 
 /** One instance of each engine at a time; old ones are released (no memory build-up when switching models). */
@@ -46,6 +49,10 @@ object Engines {
         if (!::translator.isInitialized) translator = MlKitTranslator()
         initTts(app)
     }
+
+    fun isSystemVoice(ctx: Context, lang: String) = Cfg.voiceId(ctx, lang)?.startsWith("sys") == true
+    suspend fun speakSystem(ctx: Context, text: String, lang: String) { initTts(ctx); sys!!.speak(text, lang) }
+    fun stopSpeaking() { runCatching { sys?.stop() } }
 
     @Synchronized fun release() {
         runCatching { sttObj?.release() }; sttObj = null; sttKey = null
@@ -129,14 +136,49 @@ class SystemTtsEngine(private val ctx: Context) {
         tts = t; return t
     }
 
-    suspend fun synth(text: String, lang: String): Audio {
-        val t = ensure()
+    private fun configure(t: TextToSpeech, lang: String) {
         val r = t.setLanguage(Locale.forLanguageTag(lang))
         if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED)
             throw IllegalStateException("в системном синтезаторе нет языка $lang (Настройки → Общие → Синтез речи)")
         val want = Cfg.voiceId(ctx, lang)?.removePrefix("sys")?.removePrefix(":")
         if (!want.isNullOrBlank()) t.voices?.firstOrNull { it.name == want }?.let { t.setVoice(it) }
         t.setSpeechRate(Cfg.speedPct(ctx) / 100f)
+    }
+
+    /** The phone's engine plays by itself (its own audio path) and we wait until it has finished. */
+    suspend fun speak(text: String, lang: String) {
+        val t = ensure()
+        configure(t, lang)
+        val usage = when (Cfg.dubChannel(ctx)) {
+            1 -> android.media.AudioAttributes.USAGE_ALARM
+            2 -> android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION
+            else -> android.media.AudioAttributes.USAGE_MEDIA
+        }
+        t.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(usage)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+        val done = CompletableDeferred<Boolean>(); val id = "s" + System.nanoTime()
+        t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(u: String?) {}
+            override fun onDone(u: String?) { if (u == id) done.complete(true) }
+            override fun onError(u: String?) { if (u == id) done.complete(false) }
+            override fun onError(u: String?, code: Int) { if (u == id) done.complete(false) }
+        })
+        val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, (Cfg.dubVolPct(ctx) / 100f).coerceIn(0.05f, 1f)) }
+        val am = ctx.getSystemService(android.media.AudioManager::class.java)
+        ctx.getSharedPreferences("b", Context.MODE_PRIVATE).edit().putString("dub_info",
+            "системный голос напрямую, канал ${Cfg.dubChannel(ctx)}, медиа ${am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)}/${am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)}").apply()
+        try {
+            if (t.speak(text, TextToSpeech.QUEUE_FLUSH, params, id) != TextToSpeech.SUCCESS) throw IllegalStateException("синтезатор отклонил запрос")
+            val ok = withTimeoutOrNull(60000) { done.await() }
+            if (ok == null) throw IllegalStateException("озвучка не завершилась за 60 с")
+            if (!ok) throw IllegalStateException("системный синтезатор не смог озвучить фразу")
+        } finally { if (!done.isCompleted) runCatching { t.stop() } }
+    }
+    fun stop() { runCatching { tts?.stop() } }
+
+    suspend fun synth(text: String, lang: String): Audio {
+        val t = ensure()
+        configure(t, lang)
         val f = File(ctx.cacheDir, "sys_tts.wav"); f.delete()
         val done = CompletableDeferred<Boolean>(); val id = "b" + System.nanoTime()
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {

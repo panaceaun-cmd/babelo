@@ -6,6 +6,12 @@ import android.app.Application
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        Cfg.p(this).let { p ->
+            if (!p.getBoolean("mig8", false)) {
+                val e = p.edit(); p.all.keys.filter { it.startsWith("voice_") }.forEach { e.remove(it) }
+                e.putBoolean("mig8", true).apply()
+            }
+        }
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             runCatching {

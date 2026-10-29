@@ -59,6 +59,10 @@ object MenuOverlay {
         val ch = button(chNames[Cfg.dubChannel(ctx).coerceIn(0, 2)]) {}
         ch.setOnClickListener { val n = (Cfg.dubChannel(ctx) + 1) % 3; p.edit().putInt("dub_ch", n).apply(); ch.text = chNames[n] }
         panel.addView(ch)
+        fun pvText() = if (Cfg.pauseVideo(ctx)) "Пауза видео при переводе: вкл" else "Пауза видео при переводе: выкл (радио, эфиры)"
+        val pv = button(pvText()) {}
+        pv.setOnClickListener { p.edit().putBoolean("pause_video", !Cfg.pauseVideo(ctx)).apply(); pv.text = pvText() }
+        panel.addView(pv)
         panel.addView(button("Все настройки") {
             hide(ctx); ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         })
