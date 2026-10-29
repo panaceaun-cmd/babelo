@@ -91,8 +91,8 @@ class MainActivity : Activity() {
         wh.onPick { i -> p.edit().putString("whisper", whisperLabels.values.toList()[i]).apply() }
         voice.onPick { i -> voiceIds.getOrNull(i)?.let { p.edit().putString("voice_$voiceLang", it).apply() } }
 
-        val dubSp = spinnerOf(listOf("Медиа (громкость медиа) — рекомендую", "Будильник (оригинал глушится, громкость будильника)",
-            "Связь (громкость звонка)"), Cfg.dubChannel(this))
+        val dubSp = spinnerOf(listOf("Медиа (оригинал слышно вместе с переводом)", "Будильник (оригинал полностью заглушается) — рекомендую",
+            "Связь (оригинал заглушается)"), Cfg.dubChannel(this))
         dubSp.onPick { i -> p.edit().putInt("dub_ch", i).apply() }
         val status = TextView(this)
         val root = LinearLayout(this).apply {

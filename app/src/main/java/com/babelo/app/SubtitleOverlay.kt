@@ -22,9 +22,9 @@ object SubtitleOverlay {
         if (!enabled && !force) return@post
         val wm = ctx.getSystemService(WindowManager::class.java)
         val v = view ?: TextView(ctx).apply {
-            setTextColor(Color.WHITE); textSize = 18f; typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER; setPadding(32, 16, 32, 16)
-            setBackgroundColor(Color.argb(170, 0, 0, 0))
+            setTextColor(Color.WHITE); textSize = 20f; typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER; setPadding(40, 24, 40, 24)
+            setBackgroundColor(Color.BLACK)
             val lp = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,

@@ -51,7 +51,6 @@ class TranslateService : Service() {
     private var projection: MediaProjection? = null
     private var recRef: AudioRecord? = null
     private val dub by lazy { DubPlayer(this) }
-    private var mutedVol = -1
     private var releaseJob: Job? = null
     @Volatile private var paused = false            // true while WE have paused the video
     private var playerRef: MediaController? = null
@@ -85,7 +84,7 @@ class TranslateService : Service() {
         runCatching { getSystemService(NotificationManager::class.java).notify(1, notif(text)) }
 
     private fun restoreVolume() {
-        if (mutedVol >= 0) { runCatching { getSystemService(AudioManager::class.java).setStreamVolume(AudioManager.STREAM_MUSIC, mutedVol, 0) }; mutedVol = -1 }
+        Duck.restore(this)
     }
 
     /** Fatal error only (capture dead etc.): remember it, tell the user, switch translation off — and RESUME the video. */
@@ -195,9 +194,10 @@ class TranslateService : Service() {
 
                     val direct = Engines.isSystemVoice(this@TranslateService, targetLang)
                     val replay = canPause && seekable && ph.startPos != null && ph.endPos != null
-                    val mute = replay && Cfg.dubChannel(this@TranslateService) != 0     // only possible on a separate stream
-                    gate = true                                                        // do not listen to our own dubbing
-                    if (mute) { mutedVol = am.getStreamVolume(AudioManager.STREAM_MUSIC); am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0) }
+                    // media channel: our dubbing would be captured too -> ignore sound meanwhile;
+                    // other channels: the original is silenced completely (media stream to 0) while we speak
+                    if (Cfg.dubChannel(this@TranslateService) == 0) gate = true
+                    Duck.apply(this@TranslateService)
                     if (direct) {
                         // the phone's own speech engine speaks by itself (its own audio path)
                         if (replay) { player?.transportControls?.seekTo(ph.startPos!!); playVid(player) }

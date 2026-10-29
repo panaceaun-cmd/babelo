@@ -12,6 +12,10 @@ class App : Application() {
                 e.putBoolean("mig8", true).apply()
             }
         }
+        Cfg.p(this).let { p ->
+            if (!p.getBoolean("mig9", false)) { p.edit().remove("dub_ch").putBoolean("mig9", true).apply() }   // new default: original silenced
+        }
+        Duck.restore(this)                                 // levels left over from an interrupted translation
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             runCatching {
