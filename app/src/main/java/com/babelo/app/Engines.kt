@@ -14,6 +14,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
 
+fun mlKitSupports(tag: String) = TranslateLanguage.fromLanguageTag(tag) != null
+
 fun peakOf(a: Audio): Int { var p = 0; for (s in a.pcm) p = maxOf(p, kotlin.math.abs(s.toInt())); return p }
 
 /** One instance of each engine at a time; old ones are released (no memory build-up when switching models). */
@@ -80,6 +82,13 @@ class MlKitTranslator : Translator {
         }
         t.downloadModelIfNeeded().await()    // instant when the pack is already on the device
         return t.translate(text).await()
+    }
+    /** Download both language packs of a pair (needs internet once). */
+    suspend fun prepare(from: String, to: String) {
+        val s = TranslateLanguage.fromLanguageTag(from) ?: return
+        val d = TranslateLanguage.fromLanguageTag(to) ?: return
+        val c = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(s).setTargetLanguage(d).build())
+        c.downloadModelIfNeeded().await(); c.close()
     }
 }
 

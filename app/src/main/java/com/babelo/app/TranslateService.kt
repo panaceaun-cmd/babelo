@@ -6,6 +6,7 @@ import android.content.Intent
 import android.media.*
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.media.session.MediaController
 import android.os.IBinder
 import android.service.quicksettings.TileService
 import kotlinx.coroutines.*
@@ -16,6 +17,17 @@ interface Stt { suspend fun transcribe(pcm: ShortArray, rate: Int, hint: String?
 interface Translator { suspend fun translate(text: String, from: String, to: String): String }
 class Audio(val pcm: ShortArray, val rate: Int, val src: String = "")
 interface Tts { suspend fun synth(text: String, lang: String): Audio }
+
+/** Growable sample buffer (no boxing, no garbage per audio block). */
+private class ShortBuf {
+    var a = ShortArray(TranslateService.RATE * 20); var n = 0
+    fun add(m: ShortArray) {
+        if (n + m.size > a.size) a = a.copyOf(maxOf(a.size * 2, n + m.size))
+        System.arraycopy(m, 0, a, n, m.size); n += m.size
+    }
+    fun clear() { n = 0 }
+    fun toArray() = a.copyOf(n)
+}
 
 /**
  * Two levels:  "armed" = capture permission alive (asked once, quiet notification);
@@ -28,7 +40,7 @@ class TranslateService : Service() {
         const val CAP = 48000               // playback capture only supports stereo at 44.1/48 kHz
         @Volatile var running = false
         @Volatile var armed = false
-        var projectionData: Intent? = null  // filled by MainActivity after the one-time consent
+        var projectionData: Intent? = null  // filled by the consent window after the one-time consent
         var projectionCode = 0
         var targetLang = "ru"; var sourceLang: String? = null // null = auto-detect
         lateinit var stt: Stt; lateinit var translator: Translator; lateinit var tts: Tts
@@ -40,6 +52,21 @@ class TranslateService : Service() {
     private val dub by lazy { DubPlayer(this) }
     private var mutedVol = -1
     private var releaseJob: Job? = null
+    @Volatile private var paused = false            // true while WE have paused the video
+    private var playerRef: MediaController? = null
+    // counters: 0 heard, 1 recognised, 2 translated, 3 spoken, 4 errors, 5 empty, 6 same language, 7 junk/unsupported
+    private val st = IntArray(8)
+
+    private fun pauseVid(p: MediaController?) { MediaBridge.pause(this, p); paused = true }
+    private fun playVid(p: MediaController?) { MediaBridge.play(this, p); paused = false }
+
+    private fun saveStats(last: String? = null) {
+        val e = getSharedPreferences("b", MODE_PRIVATE).edit().putString("stats",
+            "услышано ${st[0]}, распознано ${st[1]}, переведено ${st[2]}, озвучено ${st[3]}; пропущено: пусто ${st[5]}, " +
+            "тот же язык ${st[6]}, мусор/язык ${st[7]}; ошибок ${st[4]}")
+        last?.let { e.putString("last_phrase", it) }
+        e.apply()
+    }
 
     private fun notifyState() {
         GestureService.instance?.refresh()
@@ -60,13 +87,13 @@ class TranslateService : Service() {
         if (mutedVol >= 0) { runCatching { getSystemService(AudioManager::class.java).setStreamVolume(AudioManager.STREAM_MUSIC, mutedVol, 0) }; mutedVol = -1 }
     }
 
-    /** Never crash: remember the error (shown in the app), tell the user, switch translation off cleanly. */
+    /** Fatal error only (capture dead etc.): remember it, tell the user, switch translation off — and RESUME the video. */
     private fun fail(t: Throwable) {
         getSharedPreferences("b", MODE_PRIVATE).edit()
             .putString("last_error", "${t.javaClass.simpleName}: ${t.message}").apply()
         runCatching { stopTranslating() }
         if (!armed) runCatching { quit() }
-        SubtitleOverlay.show(this, "Babelo: ошибка (${t.javaClass.simpleName}). Подробности — в приложении", 6000, true)
+        SubtitleOverlay.show(this, "Babelo остановлен: ${t.message ?: t.javaClass.simpleName}".take(120), 6000, true)
     }
 
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
@@ -85,7 +112,11 @@ class TranslateService : Service() {
                 projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(projectionCode, data)
                 projection!!.registerCallback(object : MediaProjection.Callback() {
                     override fun onStop() {                                    // user/system ended the permission
-                        if (projection != null) { projection = null; armed = false; stopTranslating(); quit() }
+                        if (projection != null) {
+                            getSharedPreferences("b", MODE_PRIVATE).edit().putString("last_error",
+                                "Android остановил захват (обычно — экран заблокировался или разрешение отозвано)").apply()
+                            projection = null; armed = false; stopTranslating(); quit()
+                        }
                     }
                 }, null)
                 armed = true
@@ -98,7 +129,7 @@ class TranslateService : Service() {
     private fun chunks(t: String) = t.split(Regex("(?<=[.!?…。！？])\\s+")).filter { it.isNotBlank() }
 
     private fun startTranslating() {
-        releaseJob?.cancel()
+        releaseJob?.cancel(); st.fill(0); saveStats("—")
         targetLang = Cfg.targetLang(this); sourceLang = Cfg.sourceLang(this)
         SubtitleOverlay.enabled = true
         SubtitleOverlay.show(this, "Babelo: перевод включён", 2500)
@@ -115,8 +146,9 @@ class TranslateService : Service() {
         recRef = rec
         val am = getSystemService(AudioManager::class.java)
         val player = MediaBridge.session(this)           // null without Notification access -> media keys only
+        playerRef = player
         val seekable = MediaBridge.canSeek(player)
-        MediaBridge.play(this, player)                    // the video starts by itself
+        playVid(player)                                   // the video starts by itself
         running = true; notifyState(); updateNotif("Babelo: перевод идёт")
 
         job = scope.launch(CoroutineExceptionHandler { _, t -> fail(t) }) {
@@ -128,57 +160,87 @@ class TranslateService : Service() {
             // models load in parallel with listening: the video plays, first phrases are buffered
             val eng = async { Engines.init(applicationContext); stt = Engines.stt; translator = Engines.translator; tts = Engines.tts }
             rec.startRecording()
-            val raw = ShortArray(CAP / 10 * 2); val cur = ArrayList<Short>()
+            val raw = ShortArray(CAP / 10 * 2); val buf = ShortBuf()
             var silent = 0; var startPos: Long? = null; var loaded = false
             val tmp = ShortArray(CAP / 5)
             try {
                 while (isActive) {
-                    val n = rec.read(raw, 0, raw.size); if (n <= 0) continue
+                    val n = rec.read(raw, 0, raw.size)
+                    if (n < 0) throw IllegalStateException("запись звука прервалась (код $n)")
+                    if (n == 0) { delay(10); continue }
                     val m = toMono16k(raw, n)
-                    val loud = m.map { abs(it.toInt()) }.average() > 400
-                    if (loud) { if (cur.isEmpty()) startPos = MediaBridge.position(player)?.minus(100); silent = 0 } else silent++
-                    if (cur.isNotEmpty() || loud) cur.addAll(m.asList())
+                    var sum = 0L; for (x in m) sum += abs(x.toInt())
+                    val loud = m.isNotEmpty() && sum / m.size > 400
+                    if (loud) { if (buf.n == 0) startPos = MediaBridge.position(player)?.minus(100); silent = 0 } else silent++
+                    if (buf.n > 0 || loud) buf.add(m)
                     val maxSamples = Cfg.phraseSec(this@TranslateService) * RATE        // live settings (menu sliders)
                     val pauseFrames = (Cfg.pauseMs(this@TranslateService) / 100).coerceAtLeast(1)
-                    if (cur.isEmpty() || (silent < pauseFrames && cur.size <= maxSamples)) continue
+                    if (buf.n == 0 || (silent < pauseFrames && buf.n <= maxSamples)) continue
 
                     // ---- phrase finished ----
-                    val pcm = cur.toShortArray(); cur.clear(); silent = 0
+                    val pcm = buf.toArray(); buf.clear(); silent = 0
                     if (pcm.size < RATE * 4 / 10) continue                 // ignore short noises
-                    if (!loaded) { SubtitleOverlay.show(this@TranslateService, "Babelo: загрузка моделей…"); eng.await(); loaded = true }
-                    val endPos = MediaBridge.position(player)
-                    MediaBridge.pause(this@TranslateService, player)
-                    val (text, lang) = stt.transcribe(pcm, RATE, sourceLang)
-                    val secs = pcm.size / RATE.toFloat()
-                    // empty, already in target language, or a Whisper "hallucination" (far too much text for the sound)
-                    if (text.isBlank() || lang == targetLang || text.length > secs * 25 + 40) { MediaBridge.play(this@TranslateService, player); continue }
-                    SubtitleOverlay.show(this@TranslateService, "⏳ перевод…")
-                    val tr = translator.translate(text, lang, targetLang).let { if (it.length > 500) it.take(500) else it }
-
-                    // synthesize sentence by sentence; playback starts as soon as the FIRST sentence is ready
-                    val q = Channel<Audio>(2)
-                    val prod = launch { try { for (c in chunks(tr)) q.send(tts.synth(c, targetLang)) } finally { q.close() } }
-                    val first = q.receiveCatching().getOrNull()
-                    if (first != null) {
-                        val replay = seekable && startPos != null && endPos != null
-                        val mute = replay && Cfg.dubChannel(this@TranslateService) != 0   // only possible on a separate stream
-                        if (mute) { mutedVol = am.getStreamVolume(AudioManager.STREAM_MUSIC); am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0) }
-                        if (replay) { player?.transportControls?.seekTo(startPos!!); MediaBridge.play(this@TranslateService, player) }
-                        SubtitleOverlay.show(this@TranslateService, tr)
-                        dub.write(first); for (a in q) dub.write(a)
-                        dub.finish()
-                        if (replay) {
-                            MediaBridge.pause(this@TranslateService, player)
-                            restoreVolume()
-                            player?.transportControls?.seekTo(endPos!!)                  // continue after the phrase
+                    st[0]++
+                    try {
+                        if (!loaded) { SubtitleOverlay.show(this@TranslateService, "Babelo: загрузка моделей…"); eng.await(); loaded = true }
+                        val endPos = MediaBridge.position(player)
+                        pauseVid(player)
+                        val (text, detected) = stt.transcribe(pcm, RATE, sourceLang)
+                        val from = sourceLang ?: detected
+                        val secs = pcm.size / RATE.toFloat()
+                        when {
+                            text.isBlank() -> { st[5]++; saveStats("(речь не распознана)"); playVid(player); continue }
+                            from == targetLang -> { st[6]++; saveStats("[$from] ${text.take(60)} — язык уже целевой, пропуск"); playVid(player); continue }
+                            text.length > secs * 25 + 40 || !mlKitSupports(from) -> {
+                                st[7]++; saveStats("[$from] «${text.take(60)}» — отброшено (мусор или язык не поддерживается)")
+                                playVid(player); continue
+                            }
                         }
-                        SubtitleOverlay.hide(this@TranslateService)
-                    } else {
-                        getSharedPreferences("b", MODE_PRIVATE).edit().putString("dub_info", "голос не вернул звук для: $tr").apply()
+                        st[1]++
+                        SubtitleOverlay.show(this@TranslateService, "⏳ перевод…")
+                        val tr = withTimeoutOrNull(15000) { translator.translate(text, from, targetLang) }
+                            ?: throw IllegalStateException("перевод не ответил: нужен языковой пакет «$from» (интернет один раз)")
+                        val trc = if (tr.length > 500) tr.take(500) else tr
+                        st[2]++; saveStats("[$from→$targetLang] ${text.take(50)} → ${trc.take(50)}")
+
+                        // synthesize sentence by sentence; playback starts as soon as the FIRST sentence is ready
+                        supervisorScope {
+                            val q = Channel<Audio>(2)
+                            val prod = async { try { for (c in chunks(trc)) q.send(tts.synth(c, targetLang)) } finally { q.close() } }
+                            val first = q.receiveCatching().getOrNull()
+                            if (first != null) {
+                                val replay = seekable && startPos != null && endPos != null
+                                val mute = replay && Cfg.dubChannel(this@TranslateService) != 0   // only possible on a separate stream
+                                if (mute) { mutedVol = am.getStreamVolume(AudioManager.STREAM_MUSIC); am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0) }
+                                if (replay) { player?.transportControls?.seekTo(startPos!!); playVid(player) }
+                                SubtitleOverlay.show(this@TranslateService, trc)
+                                dub.write(first); for (a in q) dub.write(a)
+                                dub.finish()
+                                st[3]++
+                                if (replay) {
+                                    pauseVid(player)
+                                    restoreVolume()
+                                    player?.transportControls?.seekTo(endPos!!)                  // continue after the phrase
+                                }
+                                SubtitleOverlay.hide(this@TranslateService)
+                            } else {
+                                getSharedPreferences("b", MODE_PRIVATE).edit().putString("dub_info", "голос не вернул звук для: $trc").apply()
+                            }
+                            prod.await()                                  // a TTS failure surfaces here, not as a crash
+                        }
+                        saveStats()
+                        while (rec.read(tmp, 0, tmp.size, AudioRecord.READ_NON_BLOCKING) > 0) { }   // drop audio heard meanwhile
+                        playVid(player)
+                    } catch (e: CancellationException) { throw e
+                    } catch (t: Throwable) {                              // one bad phrase must never stop the translation
+                        st[4]++
+                        getSharedPreferences("b", MODE_PRIVATE).edit().putString("last_error", "${t.javaClass.simpleName}: ${t.message}").apply()
+                        saveStats()
+                        restoreVolume(); dub.release()
+                        SubtitleOverlay.show(this@TranslateService, "⚠ " + (t.message ?: t.javaClass.simpleName).take(80), 3500)
+                    } finally {
+                        if (paused) playVid(player)                       // never leave the video frozen
                     }
-                    prod.join()
-                    while (rec.read(tmp, 0, tmp.size, AudioRecord.READ_NON_BLOCKING) > 0) { }   // drop audio heard meanwhile
-                    MediaBridge.play(this@TranslateService, player)
                 }
             } finally { dub.release(); restoreVolume(); runCatching { rec.stop(); rec.release() } }
         }
@@ -190,6 +252,7 @@ class TranslateService : Service() {
         job?.cancel(); job = null
         runCatching { recRef?.stop(); recRef?.release() }; recRef = null
         restoreVolume(); dub.release()
+        if (paused) { runCatching { MediaBridge.play(this, playerRef) }; paused = false }   // resume the video we paused
         SubtitleOverlay.enabled = false; SubtitleOverlay.hide(this); MenuOverlay.hide(this)
         if (was) {
             notifyState(); updateNotif("Babelo готов — нажмите кнопку или сделайте жест")

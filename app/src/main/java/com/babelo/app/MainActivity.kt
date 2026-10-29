@@ -156,6 +156,8 @@ class MainActivity : Activity() {
                 Thread {
                     try {
                         ModelStore.download(this@MainActivity, t) { pr, lbl -> runOnUiThread { status.text = "Загрузка: $pr% — $lbl" } }
+                        runOnUiThread { status.text = "Загрузка языкового пакета перевода…" }
+                        runBlocking { MlKitTranslator().prepare(Cfg.sourceLang(this@MainActivity) ?: "en", t) }
                         runOnUiThread { status.text = "Модели готовы ✓" }
                     } catch (e: Exception) { runOnUiThread { status.text = "Ошибка загрузки: ${e.message}. Нажмите ещё раз." } }
                 }.start()
@@ -196,6 +198,8 @@ class MainActivity : Activity() {
         info.text = "Служба Babelo: " + (if (on) "включена" else "ВЫКЛЮЧЕНА — нужна только для жеста") +
             "\nЖест: " + p.getString("gesture_status", "—") +
             "\nОзвучка: " + p.getString("dub_info", "ещё не звучала") +
+            "\nСчётчики: " + p.getString("stats", "—") +
+            "\nПоследняя фраза: " + p.getString("last_phrase", "—") +
             "\nПоследняя ошибка: " + p.getString("last_error", "нет") +
             "\nПоследний сбой процесса: " + exitInfo() +
             "\nПоследний Java-сбой: " + p.getString("last_crash", "нет")
