@@ -97,6 +97,14 @@ class MainActivity : Activity() {
         val dubSp = spinnerOf(listOf("Медиа (оригинал слышно вместе с переводом)", "Будильник (оригинал полностью заглушается) — рекомендую",
             "Связь (оригинал заглушается)"), Cfg.dubChannel(this))
         dubSp.onPick { i -> p.edit().putInt("dub_ch", i).apply() }
+        val modeKeys = listOf("live", "continuous", "interrupted")
+        val modeSp = spinnerOf(listOf("Обычный (перевод поверх)", "Непрерывный: сначала подгрузка, потом только перевод",
+            "Прерывистый: оригинал, потом тот же отрывок с переводом"), modeKeys.indexOf(Cfg.mode(this)))
+        modeSp.onPick { i -> p.edit().putString("mode", modeKeys[i]).apply() }
+        val subKeys = listOf("off", "translated", "original", "both")
+        val subSp = spinnerOf(listOf("Не показывать субтитры", "Переведённые субтитры", "Субтитры на языке оригинала",
+            "Перевод и оригинал вместе"), subKeys.indexOf(Cfg.subs(this)))
+        subSp.onPick { i -> p.edit().putString("subs", subKeys[i]).apply() }
         val status = TextView(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(48, 96, 48, 48)
@@ -116,7 +124,11 @@ class MainActivity : Activity() {
             addView(tv("Голос озвучки")); addView(voice)
             addView(tv("Распознавание речи (модель)")); addView(wh)
             addView(tv("Звук озвучки (если тишина — попробуйте другой)")); addView(dubSp)
-            addView(slider("Блок синхронного перевода (кнопка в меню Babelo)", 20, 180, "sync_sec", 60) { "$it с" })
+            addView(tv("Режим перевода")); addView(modeSp)
+            addView(tv("Субтитры")); addView(subSp)
+            addView(slider("Прерывистый: пауза между фразой и переводом", 0, 10, "pause_s", 2) { "$it с" })
+            addView(slider("Прерывистый: сколько раз повторить (оригинал и перевод)", 1, 10, "repeats", 1) { "$it" })
+            addView(slider("Непрерывный: длина отрезка подгрузки вперёд (1–180)", 1, 180, "sync_sec", 60) { "$it с" })
             addView(slider("Потоки распознавания (больше — быстрее, но жарче и тяжелее)", 2, 8, "threads", 4) { "$it" })
             addView(slider("Слушать фразу не дольше", 2, 15, "phrase_sec", 5) { "$it с" })
             addView(slider("Пауза, после которой фраза считается законченной", 200, 1000, "pause_ms", 400) { "$it мс" })

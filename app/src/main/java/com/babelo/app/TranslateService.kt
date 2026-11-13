@@ -7,6 +7,7 @@ import android.media.*
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.media.session.MediaController
+import android.media.session.PlaybackState
 import android.os.IBinder
 import android.service.quicksettings.TileService
 import kotlinx.coroutines.*
@@ -33,7 +34,7 @@ private class ShortBuf {
 }
 
 /** One translated phrase of the synchronous mode, with its place in the video (milliseconds). */
-private class SyncItem(val start: Long, val end: Long, val text: String)
+private class SyncItem(val start: Long, val end: Long, val text: String, val orig: String = "")
 
 /**
  * Two levels:  "armed" = capture permission alive (asked once, quiet notification);
@@ -187,7 +188,7 @@ class TranslateService : Service() {
             }
 
             // ---- speaker: speaks translations one after another while the next phrase is already being recognised ----
-            class Say(val text: String, val t: Long)
+            class Say(val text: String, val orig: String, val t: Long)
             val speakQ = Channel<Say>(Channel.UNLIMITED); val speakPending = AtomicInteger(0)
             val speaker = launch {
                 for (s in speakQ) {
@@ -195,7 +196,7 @@ class TranslateService : Service() {
                         if (System.currentTimeMillis() - s.t > 20000) { st[8]++; continue }
                         if (Cfg.dubChannel(this@TranslateService) == 0) gate = true
                         Duck.apply(this@TranslateService)
-                        SubtitleOverlay.show(this@TranslateService, s.text)
+                        SubtitleOverlay.showSub(this@TranslateService, s.orig, s.text, "tr")
                         Engines.speakSystem(this@TranslateService, s.text, targetLang)
                         st[3]++; saveStats()
                     } catch (e: CancellationException) { throw e
@@ -229,7 +230,7 @@ class TranslateService : Service() {
                     val trc = cleanTts(if (tr.length > 500) tr.take(500) else tr)
                     if (trc.none { it.isLetter() }) { st[7]++; return }
                     st[2]++
-                    if (ph.startPos != null && ph.endPos != null) syncItems.add(SyncItem(ph.startPos, ph.endPos, trc))
+                    if (ph.startPos != null && ph.endPos != null) syncItems.add(SyncItem(ph.startPos, ph.endPos, trc, text))
                     saveStats("[синхр.] [$from→$targetLang] ${text.take(40)} → ${trc.take(40)}")
                 } catch (e: CancellationException) { throw e
                 } catch (t: Throwable) { st[4]++; lastError(t); saveStats() }
@@ -241,7 +242,7 @@ class TranslateService : Service() {
                 if (phase != PH_OFF) return                                      // synchronous mode owns the sound
                 if (System.currentTimeMillis() - ph.t > 25000) { st[8]++; saveStats("(фраза устарела, пропущена)"); return }
                 // pausing only makes sense for a player we control; radio / live streams / no access -> keep playing
-                val canPause = Cfg.pauseVideo(this@TranslateService) && player != null && ph.endPos != null
+                val canPause = Cfg.mode(this@TranslateService) == "interrupted" && player != null && ph.endPos != null
                 var pipelined = false
                 if (canPause) gate = true
                 try {
@@ -269,16 +270,19 @@ class TranslateService : Service() {
                     val replay = canPause && seekableRef && ph.startPos != null && ph.endPos != null
                     if (!canPause && direct) {                                   // speed: the next phrase is recognised while this one is spoken
                         pipelined = true
-                        speakPending.incrementAndGet(); speakQ.trySend(Say(trc, System.currentTimeMillis()))
+                        speakPending.incrementAndGet(); speakQ.trySend(Say(trc, text, System.currentTimeMillis()))
                         return
                     }
                     // media channel: our dubbing would be captured too -> ignore sound meanwhile;
                     // other channels: the original is silenced completely (media stream to 0) while we speak
                     if (Cfg.dubChannel(this@TranslateService) == 0) gate = true
                     Duck.apply(this@TranslateService)
-                    if (direct) {
+                    if (replay && direct) {
+                        runRepeats(ph, text, trc, player!!)                          // прерывистый режим: повторы и паузы
+                        st[3]++
+                    } else if (direct) {
                         if (replay) { player?.transportControls?.seekTo(ph.startPos!!); playVid(player) }
-                        SubtitleOverlay.show(this@TranslateService, trc)
+                        SubtitleOverlay.showSub(this@TranslateService, text, trc, "tr")
                         Engines.speakSystem(this@TranslateService, trc, targetLang)
                         st[3]++
                     } else {
@@ -292,7 +296,7 @@ class TranslateService : Service() {
                             val first = q.receiveCatching().getOrNull()
                             if (first != null) {
                                 if (replay) { player?.transportControls?.seekTo(ph.startPos!!); playVid(player) }
-                                SubtitleOverlay.show(this@TranslateService, trc)
+                                SubtitleOverlay.showSub(this@TranslateService, text, trc, "tr")
                                 dub.write(first); for (a in q) dub.write(a)
                                 dub.finish()
                                 st[3]++
@@ -323,6 +327,17 @@ class TranslateService : Service() {
                 }
             }
 
+            val modeWatch = launch {                                       // режим «непрерывный» включает подгрузку сам
+                var lastMode = ""
+                while (isActive) {
+                    val m = Cfg.mode(this@TranslateService)
+                    if (m != lastMode) {
+                        lastMode = m
+                        if (m == "continuous") startSync() else if (syncOn) stopSync()
+                    }
+                    delay(400)
+                }
+            }
             val queue = Channel<Phrase>(64, BufferOverflow.DROP_OLDEST)   // stale phrases are dropped by age
             val consumer = launch { for (ph in queue) process(ph) }
             val raw = ShortArray(CAP / 10 * 2); val buf = ShortBuf()
@@ -352,7 +367,7 @@ class TranslateService : Service() {
                     if (queue.trySend(Phrase(pcm, startPos, MediaBridge.position(player), System.currentTimeMillis(), prep)).isSuccess && prep)
                         pending.incrementAndGet()
                 }
-            } finally { speaker.cancel(); consumer.cancel(); dub.release(); restoreVolume(); runCatching { rec.stop(); rec.release() } }
+            } finally { modeWatch.cancel(); speaker.cancel(); consumer.cancel(); dub.release(); restoreVolume(); runCatching { rec.stop(); rec.release() } }
         }
     }
 
@@ -390,58 +405,170 @@ class TranslateService : Service() {
      * Block by block: 1) the block is played silently once while it is recognised and translated,
      * 2) it is rewound and played with ONLY the translation audible, every phrase starting exactly with the video.
      */
+    private class SyncRestart(msg: String) : Exception(msg)
+
+    private fun isPlaying(p: MediaController) = p.playbackState?.state == PlaybackState.STATE_PLAYING
+
+    /** Замечает, что видео перемотали или запустили заново (свои команды не считает). */
+    private inner class SyncWatch(private val player: MediaController) {
+        private var lastPos: Long? = MediaBridge.position(player)
+        private var lastT = System.currentTimeMillis()
+        private var wasPlaying = isPlaying(player)
+        private var guardUntil = 0L
+        fun guard(ms: Long = 2500) { guardUntil = System.currentTimeMillis() + ms }
+        fun check(): String? {
+            val now = System.currentTimeMillis()
+            val pos = MediaBridge.position(player)
+            val playing = isPlaying(player)
+            var r: String? = null
+            if (now >= guardUntil) {
+                val lp = lastPos
+                if (playing && !wasPlaying) r = "видео запущено"
+                else if (wasPlaying && playing && pos != null && lp != null && abs(pos - (lp + (now - lastT))) > 2500) r = "видео перемотано"
+            }
+            lastPos = pos; lastT = now; wasPlaying = playing
+            return r
+        }
+    }
+
+    /** Перемотка с проверкой: false, если плеер остался на прежнем месте. */
+    private suspend fun seekAndWait(player: MediaController, ms: Long): Boolean {
+        player.transportControls.seekTo(ms)
+        val t0 = System.currentTimeMillis()
+        while (System.currentTimeMillis() - t0 < 3000) {
+            val p = MediaBridge.position(player)
+            if (p != null && abs(p - ms) < 1200) return true
+            delay(60)
+        }
+        return false
+    }
+
+    private suspend fun playUntil(player: MediaController, endMs: Long) {
+        val t0 = System.currentTimeMillis()
+        val limit = (endMs - (MediaBridge.position(player) ?: endMs)).coerceAtLeast(0) + 4000
+        while (System.currentTimeMillis() - t0 < limit) {
+            val p = MediaBridge.position(player)
+            if (p != null && p >= endMs) break
+            delay(30)
+        }
+    }
+
+    /** Прерывистый режим: оригинал уже прозвучал -> пауза -> тот же отрывок с переводом; повторы и паузы из настроек. */
+    private suspend fun runRepeats(ph: Phrase, text: String, trc: String, player: MediaController) {
+        val n = Cfg.repeats(this).coerceIn(1, 10)
+        val gap = Cfg.pauseS(this).coerceIn(0, 10) * 1000L
+        val st0 = ph.startPos!!
+        val en0 = ph.endPos!!
+        for (r in 0 until n) {
+            if (r > 0) {                                                       // оригинал ещё раз, со звуком
+                SubtitleOverlay.showSub(this, text, trc, "orig")
+                Duck.restore(this)
+                if (!seekAndWait(player, st0)) throw IllegalStateException("перемотка плеера не сработала")
+                playVid(player); playUntil(player, en0); pauseVid(player)
+            }
+            delay(gap)
+            SubtitleOverlay.showSub(this, text, trc, "tr")
+            Duck.apply(this)                                                   // оригинал выключен, остаётся голос перевода
+            if (!seekAndWait(player, st0)) throw IllegalStateException("перемотка плеера не сработала")
+            coroutineScope {
+                val sp = async { Engines.speakSystem(this@TranslateService, trc, targetLang) }
+                playVid(player); playUntil(player, en0); pauseVid(player)
+                sp.await()
+            }
+            Duck.restore(this)
+            delay(gap)
+        }
+        SubtitleOverlay.hide(this)
+    }
+
+    /**
+     * Непрерывный режим, отрезок за отрезком: подгрузка (первый отрезок со слышимым оригиналом, дальше без звука)
+     * -> возврат на начало -> показ только с переводом. Следующий отрезок начинается там, где кончился этот.
+     * Перемотка, обновление и повторный запуск видео начинают подгрузку заново.
+     */
     private suspend fun syncLoop(player: MediaController) {
-        val blockMs = Cfg.syncSec(this) * 1000L
+        var first = true
+        var next: Long? = null
         try {
             while (true) {
-                val p0 = MediaBridge.position(player) ?: throw IllegalStateException("не удалось узнать позицию видео")
-                // ---- 1. preparation ----
-                syncItems.clear(); pending.set(0); loudFrames.set(0)
-                gate = false; phase = PH_PREP
-                Duck.apply(this); MediaBridge.play(this, player)
-                val t0 = System.currentTimeMillis(); var unmuted = false
-                while (true) {
-                    val pos = MediaBridge.position(player) ?: p0
-                    val pct = ((pos - p0) * 100 / blockMs).toInt().coerceIn(0, 100)
-                    SubtitleOverlay.show(this, "Синхронный перевод: подготовка $pct %")
-                    if (pos >= p0 + blockMs || System.currentTimeMillis() - t0 > blockMs * 2 + 30000) break
-                    if (!unmuted && pos - p0 > 6000 && loudFrames.get() == 0) { Duck.restore(this); unmuted = true }   // capture needs sound
-                    delay(400)
+                try {
+                    next = syncCycle(player, first, next)
+                    first = false
+                } catch (e: SyncRestart) {
+                    first = true; next = null
+                    Engines.stopSpeaking(); Duck.restore(this); gate = false; phase = PH_OFF
+                    SubtitleOverlay.hide(this)
+                    delay(300)
                 }
-                MediaBridge.pause(this, player)
-                var waited = 0
-                while (pending.get() > 0 && waited < 480) {
-                    SubtitleOverlay.show(this, "Синхронный перевод: перевожу, осталось фраз: ${pending.get()}")
-                    delay(250); waited++
-                }
-                // ---- 2. synchronous playback ----
-                val items = syncItems.sortedBy { it.start }
-                phase = PH_PLAY; gate = true
-                Duck.apply(this)
-                player.transportControls.seekTo(p0); MediaBridge.play(this, player)
-                withTimeoutOrNull(4000) { while ((MediaBridge.position(player) ?: 0L) > p0 + 3000) delay(50) }
-                SubtitleOverlay.hide(this)
-                var i = 0; var shown: SyncItem? = null
-                val limit = System.currentTimeMillis() + blockMs * 2 + 30000
-                while (true) {
-                    val pos = MediaBridge.position(player) ?: break
-                    if (pos >= p0 + blockMs || System.currentTimeMillis() > limit) break
-                    while (i < items.size && pos >= items[i].start - 250) {
-                        val item = items[i]; i++
-                        if (pos <= item.end) {                                   // phrases already passed are skipped
-                            shown = item
-                            SubtitleOverlay.show(this, item.text)
-                            Engines.sayNow(this, item.text, targetLang, rateFor(item))
-                        }
-                    }
-                    val s = shown
-                    if (s != null && pos > s.end + 300) { SubtitleOverlay.hide(this); shown = null }
-                    delay(40)
-                }
-                Engines.stopSpeaking(); SubtitleOverlay.hide(this)
-                st[3] += items.size; saveStats("синхронный блок: фраз ${items.size}")
             }
         } finally { syncCleanup() }
+    }
+
+    private suspend fun syncCycle(player: MediaController, first: Boolean, startAt: Long?): Long {
+        val blockMs = Cfg.syncSec(this).coerceAtLeast(1) * 1000L
+        val watch = SyncWatch(player)
+        if (startAt != null) {
+            val cur = MediaBridge.position(player)
+            if (cur != null && abs(cur - startAt) > 800) {
+                watch.guard(4000)
+                if (!seekAndWait(player, startAt)) throw IllegalStateException("перемотка плеера не сработала")
+            }
+        }
+        val p0 = startAt ?: (MediaBridge.position(player) ?: throw IllegalStateException("не удалось узнать позицию видео"))
+        syncItems.clear(); pending.set(0); loudFrames.set(0)
+        gate = false; phase = PH_PREP
+        if (first) { Duck.restore(this); watch.guard(2500); MediaBridge.play(this, player) } else Duck.apply(this)
+        var unmuted = false
+        var played = 0L
+        var lastT = System.currentTimeMillis()
+        while (true) {
+            val now = System.currentTimeMillis()
+            watch.check()?.let { throw SyncRestart(it) }
+            if (isPlaying(player)) played += now - lastT else Engines.stopSpeaking()
+            lastT = now
+            val pos = MediaBridge.position(player) ?: p0
+            if (pos >= p0 + blockMs || played > blockMs * 2 + 30000) break
+            val pct = ((pos - p0) * 100 / blockMs).toInt().coerceIn(0, 100)
+            SubtitleOverlay.show(this, "Непрерывный перевод: подгрузка $pct %" + if (first) " (оригинал слышно один раз)" else " (без звука)")
+            if (!first && !unmuted && pos - p0 > 6000 && loudFrames.get() == 0) { Duck.restore(this); unmuted = true }   // без звука запись ничего не слышит
+            delay(150)
+        }
+        var w = 0
+        while (pending.get() > 0 && syncItems.isEmpty() && w < 40) { delay(200); w++ }      // ждём только первые фразы
+        phase = PH_PLAY; gate = true
+        Duck.apply(this)
+        watch.guard(4000)
+        if (!seekAndWait(player, p0)) throw IllegalStateException("перемотка плеера не сработала: вернуться к началу отрезка не удалось")
+        SubtitleOverlay.hide(this)
+        val spoken = HashSet<SyncItem>()
+        var shown: SyncItem? = null
+        played = 0L
+        lastT = System.currentTimeMillis()
+        while (true) {
+            val now = System.currentTimeMillis()
+            watch.check()?.let { throw SyncRestart(it) }
+            if (isPlaying(player)) played += now - lastT
+            lastT = now
+            val pos = MediaBridge.position(player) ?: break
+            if (pos >= p0 + blockMs || played > blockMs * 2 + 30000) break
+            for (item in syncItems.sortedBy { it.start }) {                              // фразы, что ещё доделываются, берутся по мере готовности
+                if (item in spoken || pos < item.start - 250) continue
+                spoken.add(item)
+                if (pos <= item.end + 1500) {
+                    shown = item
+                    SubtitleOverlay.showSub(this, item.orig, item.text, "tr")
+                    Engines.sayNow(this, item.text, targetLang, rateFor(item))
+                }
+            }
+            val sh = shown
+            if (sh != null && pos > sh.end + 300) { SubtitleOverlay.hide(this); shown = null }
+            delay(40)
+        }
+        st[3] += spoken.size
+        saveStats("отрезок: фраз ${spoken.size}")
+        delay(600)                                                                       // последняя фраза договаривается
+        Engines.stopSpeaking(); SubtitleOverlay.hide(this)
+        return p0 + blockMs
     }
 
     private fun stopTranslating() {

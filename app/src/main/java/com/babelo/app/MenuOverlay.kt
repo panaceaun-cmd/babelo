@@ -51,14 +51,26 @@ object MenuOverlay {
             setOnClickListener { hide(ctx) }
         })
         panel.addView(header)
-        fun syncText() = if (TranslateService.syncOn) "Синхронный перевод: ВКЛЮЧЁН (нажмите — выключить)" else "Синхронный перевод"
-        val sy = button(syncText()) {}
-        sy.setOnClickListener {
-            ctx.startService(Intent(ctx, TranslateService::class.java).setAction(TranslateService.ACTION_SYNC))
-            hide(ctx)                                                           // menu out of the way: the video is what matters
+        val modeNames = listOf("Режим: обычный (перевод поверх)", "Режим: непрерывный (подгрузка, потом только перевод)",
+            "Режим: прерывистый (оригинал, потом тот же отрывок с переводом)")
+        val modeKeys = listOf("live", "continuous", "interrupted")
+        val mb = button(modeNames[modeKeys.indexOf(Cfg.mode(ctx)).coerceAtLeast(0)]) {}
+        mb.setOnClickListener {
+            val i = (modeKeys.indexOf(Cfg.mode(ctx)) + 1) % 3
+            p.edit().putString("mode", modeKeys[i]).apply(); mb.text = modeNames[i]
         }
-        panel.addView(sy)
-        slider("Блок синхронного перевода", 20, 180, "sync_sec", 60) { "$it с" }
+        panel.addView(mb)
+        val subNames = listOf("Субтитры: не показывать", "Субтитры: перевод", "Субтитры: оригинал", "Субтитры: перевод и оригинал")
+        val subKeys = listOf("off", "translated", "original", "both")
+        val sbtn = button(subNames[subKeys.indexOf(Cfg.subs(ctx)).coerceAtLeast(0)]) {}
+        sbtn.setOnClickListener {
+            val i = (subKeys.indexOf(Cfg.subs(ctx)) + 1) % 4
+            p.edit().putString("subs", subKeys[i]).apply(); sbtn.text = subNames[i]
+        }
+        panel.addView(sbtn)
+        slider("Прерывистый: пауза между фразой и переводом", 0, 10, "pause_s", 2) { "$it с" }
+        slider("Прерывистый: сколько раз повторить", 1, 10, "repeats", 1) { "$it" }
+        slider("Непрерывный: длина отрезка подгрузки", 1, 180, "sync_sec", 60) { "$it с" }
         slider("Слушать фразу", 2, 15, "phrase_sec", 5) { "$it с" }
         slider("Пауза конца фразы", 200, 1000, "pause_ms", 400) { "$it мс" }
         slider("Скорость озвучки", 70, 150, "speed_pct", 100) { "$it %" }

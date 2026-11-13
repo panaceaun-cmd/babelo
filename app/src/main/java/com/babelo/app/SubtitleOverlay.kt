@@ -37,6 +37,19 @@ object SubtitleOverlay {
         if (autoHideMs > 0) { hideTask = Runnable { hide(ctx) }; h.postDelayed(hideTask!!, autoHideMs) }
     }
 
+    /** Субтитры по выбранному режиму: не показывать / перевод / оригинал / оба. kind "orig" — идёт повтор оригинала. */
+    fun showSub(ctx: Context, orig: String, tr: String, kind: String = "tr") {
+        val mode = Cfg.subs(ctx)
+        val t = when {
+            kind == "orig" -> if (mode == "original" || mode == "both") orig else null
+            mode == "translated" -> tr
+            mode == "original" -> orig
+            mode == "both" -> orig + "\n" + tr
+            else -> null
+        }
+        if (t == null) hide(ctx) else show(ctx, t)
+    }
+
     fun hide(ctx: Context) = h.post {
         view?.let { ctx.getSystemService(WindowManager::class.java).removeView(it); view = null }
     }

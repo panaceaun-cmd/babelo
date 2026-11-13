@@ -18,6 +18,10 @@ object Cfg {
     fun syncSec(c: Context) = p(c).getInt("sync_sec", 60)             // length of one block of "synchronous translation"
     fun threads(c: Context) = p(c).getInt("threads", 4)               // CPU threads of speech recognition
     fun closed(c: Context) = p(c).getBoolean("closed", false)         // "full close": everything stays off until Babelo is opened
+    fun mode(c: Context) = p(c).getString("mode", "live") ?: "live"         // live / continuous / interrupted
+    fun pauseS(c: Context) = p(c).getInt("pause_s", 2)                    // interrupted: pause between phrase and translation, s
+    fun repeats(c: Context) = p(c).getInt("repeats", 1)                   // interrupted: how many times original+translation repeat
+    fun subs(c: Context) = p(c).getString("subs", "translated") ?: "translated"   // off / translated / original / both
     fun keepReady(c: Context) = p(c).getBoolean("keep_ready", true)  // keep capture permission alive (ask only once)
     fun gestureWindowMs(c: Context) = p(c).getInt("gwin", 80)         // time allowed to put 3 fingers down
 }
