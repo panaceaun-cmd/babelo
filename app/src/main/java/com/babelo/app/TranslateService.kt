@@ -443,17 +443,25 @@ class TranslateService : Service() {
         return false
     }
 
-    private suspend fun playUntil(player: MediaController, endMs: Long) {
+    /** true — дошли до конца отрезка; false — пользователь поставил паузу. */
+    private suspend fun playUntil(player: MediaController, endMs: Long): Boolean {
         val t0 = System.currentTimeMillis()
         val limit = (endMs - (MediaBridge.position(player) ?: endMs)).coerceAtLeast(0) + 4000
         while (System.currentTimeMillis() - t0 < limit) {
             val p = MediaBridge.position(player)
-            if (p != null && p >= endMs) break
+            if (p != null && p >= endMs) return true
+            if (System.currentTimeMillis() - t0 > 800 && !isPlaying(player)) return false
             delay(30)
         }
+        return true
     }
 
-    /** Прерывистый режим: оригинал уже прозвучал -> пауза -> тот же отрывок с переводом; повторы и паузы из настроек. */
+    private suspend fun waitPlaying(player: MediaController) {
+        while (!isPlaying(player)) delay(100)
+    }
+
+    /** Прерывистый режим: оригинал уже прозвучал -> пауза -> тот же отрывок с переводом; повторы и паузы из настроек.
+     *  Если пользователь ставит паузу, стоим на паузе, а после «Пуск» отрывок с переводом звучит заново, целиком. */
     private suspend fun runRepeats(ph: Phrase, text: String, trc: String, player: MediaController) {
         val n = Cfg.repeats(this).coerceIn(1, 10)
         val gap = Cfg.pauseS(this).coerceIn(0, 10) * 1000L
@@ -463,17 +471,34 @@ class TranslateService : Service() {
             if (r > 0) {                                                       // оригинал ещё раз, со звуком
                 SubtitleOverlay.showSub(this, text, trc, "orig")
                 Duck.restore(this)
-                if (!seekAndWait(player, st0)) throw IllegalStateException("перемотка плеера не сработала")
-                playVid(player); playUntil(player, en0); pauseVid(player)
+                var okOrig = false
+                while (!okOrig) {
+                    if (!seekAndWait(player, st0)) throw IllegalStateException("перемотка плеера не сработала")
+                    playVid(player)
+                    okOrig = playUntil(player, en0)
+                    if (!okOrig) waitPlaying(player)
+                }
+                pauseVid(player)
             }
             delay(gap)
             SubtitleOverlay.showSub(this, text, trc, "tr")
             Duck.apply(this)                                                   // оригинал выключен, остаётся голос перевода
-            if (!seekAndWait(player, st0)) throw IllegalStateException("перемотка плеера не сработала")
-            coroutineScope {
-                val sp = async { Engines.speakSystem(this@TranslateService, trc, targetLang) }
-                playVid(player); playUntil(player, en0); pauseVid(player)
-                sp.await()
+            var done = false
+            while (!done) {
+                if (!seekAndWait(player, st0)) throw IllegalStateException("перемотка плеера не сработала")
+                coroutineScope {
+                    val sp = async { Engines.speakSystem(this@TranslateService, trc, targetLang) }
+                    playVid(player)
+                    done = playUntil(player, en0)
+                    if (done) {
+                        pauseVid(player)
+                        sp.await()
+                    } else {                                                   // пауза пользователя: речь стоп, ждём «Пуск», заново
+                        Engines.stopSpeaking()
+                        sp.cancel()
+                        waitPlaying(player)
+                    }
+                }
             }
             Duck.restore(this)
             delay(gap)
