@@ -51,12 +51,12 @@ object MenuOverlay {
             setOnClickListener { hide(ctx) }
         })
         panel.addView(header)
-        val modeNames = listOf("Режим: обычный (перевод поверх)", "Режим: непрерывный (подгрузка, потом только перевод)",
+        val modeNames = listOf("Режим: непрерывный (подгрузка, потом только перевод)",
             "Режим: прерывистый (оригинал, потом тот же отрывок с переводом)")
-        val modeKeys = listOf("live", "continuous", "interrupted")
+        val modeKeys = listOf("continuous", "interrupted")
         val mb = button(modeNames[modeKeys.indexOf(Cfg.mode(ctx)).coerceAtLeast(0)]) {}
         mb.setOnClickListener {
-            val i = (modeKeys.indexOf(Cfg.mode(ctx)) + 1) % 3
+            val i = (modeKeys.indexOf(Cfg.mode(ctx)) + 1) % modeKeys.size
             p.edit().putString("mode", modeKeys[i]).apply(); mb.text = modeNames[i]
         }
         panel.addView(mb)

@@ -97,8 +97,8 @@ class MainActivity : Activity() {
         val dubSp = spinnerOf(listOf("Медиа (оригинал слышно вместе с переводом)", "Будильник (оригинал полностью заглушается) — рекомендую",
             "Связь (оригинал заглушается)"), Cfg.dubChannel(this))
         dubSp.onPick { i -> p.edit().putInt("dub_ch", i).apply() }
-        val modeKeys = listOf("live", "continuous", "interrupted")
-        val modeSp = spinnerOf(listOf("Обычный (перевод поверх)", "Непрерывный: сначала подгрузка, потом только перевод",
+        val modeKeys = listOf("continuous", "interrupted")
+        val modeSp = spinnerOf(listOf("Непрерывный: сначала подгрузка, потом только перевод",
             "Прерывистый: оригинал, потом тот же отрывок с переводом"), modeKeys.indexOf(Cfg.mode(this)))
         modeSp.onPick { i -> p.edit().putString("mode", modeKeys[i]).apply() }
         val subKeys = listOf("off", "translated", "original", "both")
