@@ -7,7 +7,7 @@
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.VIBRATE"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-  <application android:name=".App" android:largeHeap="true" android:label="Babelo">
+  <application android:name=".App" android:largeHeap="true" android:label="Babelo" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round">
     <activity android:name=".ConsentActivity" android:exported="false"
       android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true"
       android:noHistory="true" android:taskAffinity=""/>
