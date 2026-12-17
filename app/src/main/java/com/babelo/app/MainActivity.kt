@@ -119,6 +119,9 @@ class MainActivity : Activity() {
             })
             this@MainActivity.info = TextView(this@MainActivity).also { addView(it) }
             addView(btn("Полное закрытие программы") { FullClose.run(this@MainActivity); finishAndRemoveTask() })
+            val upd = TextView(this@MainActivity)
+            addView(btn("Обновить приложение (сборка ${Updater.current(this@MainActivity)})") { Updater.run(this@MainActivity) { t -> upd.text = t } })
+            addView(upd)
             addView(tv("Язык оригинала")); addView(src)
             addView(tv("Перевод на")); addView(dst)
             addView(tv("Голос озвучки")); addView(voice)

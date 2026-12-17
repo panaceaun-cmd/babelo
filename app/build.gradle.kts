@@ -21,6 +21,7 @@ dependencies {
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
     implementation("com.google.mlkit:translate:17.0.3")   // offline translation after one-time language-pack download
     implementation("org.apache.commons:commons-compress:1.26.2")   // unpack .tar.bz2 voice archives
+    implementation("androidx.core:core:1.13.1")   // FileProvider для установки обновления
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
 }
