@@ -26,14 +26,8 @@ jobs:
         with:
           gradle-version: 8.7
       - run: gradle :app:assembleDebug --stacktrace
-      - name: Publish APK as release (public repo, so the app can update itself)
+      - name: Publish APK as release
         env:
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-          OWN_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -n "$RELEASE_TOKEN" ]; then
-            GH_TOKEN="$RELEASE_TOKEN" gh release create "apk-${{ github.run_number }}" app/build/outputs/apk/debug/app-debug.apk --repo panaceaun-cmd/babelo-windows --latest=false --title "Babelo Android ${{ github.run_number }}" --notes "APK. The app updates itself with the Update button."
-          else
-            echo "RELEASE_TOKEN secret is not set: publishing to this private repo only"
-            GH_TOKEN="$OWN_TOKEN" gh release create "apk-${{ github.run_number }}" app/build/outputs/apk/debug/app-debug.apk --title "Babelo test build ${{ github.run_number }}" --notes "Debug APK"
-          fi
+          gh release create "apk-${{ github.run_number }}" app/build/outputs/apk/debug/app-debug.apk --title "Babelo Android ${{ github.run_number }}" --notes "APK. The app updates itself with the Update button."

@@ -12,7 +12,7 @@ import java.net.URL
 
 /** Обновление приложения одной кнопкой: берёт самый новый APK из публичных релизов GitHub, скачивает и запускает установку поверх. */
 object Updater {
-    private const val REPO = "panaceaun-cmd/babelo-windows"   // публичный репозиторий с релизами apk-N
+    private const val REPO = "panaceaun-cmd/babelo"   // репозиторий должен быть публичным: из него приложение берёт релизы apk-N
     private class Info(val build: Long, val url: String)
 
     fun current(a: Activity): Long = try { a.packageManager.getPackageInfo(a.packageName, 0).longVersionCode } catch (e: Exception) { 0L }
