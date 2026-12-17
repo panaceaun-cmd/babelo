@@ -146,6 +146,11 @@ class MainActivity : Activity() {
                 } else Toast.makeText(this@MainActivity, "Потяните шторку вниз → ✎ → перетащите плитку Babelo", Toast.LENGTH_LONG).show()
             })
             addView(Switch(this@MainActivity).apply {
+                text = "Видео ждёт, пока фраза договорит (если голос не успевает, фраза не обрывается)"
+                isChecked = p.getBoolean("pause_speech", false)
+                setOnCheckedChangeListener { _, c -> p.edit().putBoolean("pause_speech", c).apply() }
+            })
+            addView(Switch(this@MainActivity).apply {
                 text = "Жест: 3 пальца прижать и держать 0,6 с (включается только пока играет звук; по умолчанию выключен)"
                 isChecked = p.getBoolean("gesture", false)
                 setOnCheckedChangeListener { _, c -> p.edit().putBoolean("gesture", c).apply() }

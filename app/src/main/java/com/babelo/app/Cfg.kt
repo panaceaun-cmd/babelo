@@ -7,6 +7,8 @@ object Cfg {
     fun p(c: Context) = c.getSharedPreferences("b", Context.MODE_PRIVATE)
     fun phraseSec(c: Context) = p(c).getInt("phrase_sec", 5)          // max length of one phrase, seconds
     fun pauseMs(c: Context) = p(c).getInt("pause_ms", 400)            // silence that ends a phrase
+    fun pauseSpeech(c: Context) = p(c).getBoolean("pause_speech", false)     // пауза видео, пока фраза не договорит
+    fun speedHint(c: Context) = p(c).getBoolean("speed_hint", true)          // подсказка «не успевает озвучивать»
     fun speedPct(c: Context) = p(c).getInt("speed_pct", 100)          // dubbing speed, %
     fun whisper(c: Context) = p(c).getString("whisper", "small") ?: "small"
     fun voiceId(c: Context, lang: String): String? = p(c).getString("voice_$lang", "sys")   // default: phone's own voice

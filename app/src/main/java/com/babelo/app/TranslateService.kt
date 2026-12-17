@@ -567,6 +567,7 @@ class TranslateService : Service() {
         SubtitleOverlay.hide(this)
         val spoken = HashSet<SyncItem>()
         var shown: SyncItem? = null
+        var held = false; var heldAt = 0L; var overSince = 0L; var lastHint = 0L
         played = 0L
         lastT = System.currentTimeMillis()
         while (true) {
@@ -582,16 +583,33 @@ class TranslateService : Service() {
                 if (pos <= item.end + 1500) {
                     shown = item
                     SubtitleOverlay.showSub(this, item.orig, item.text, "tr")
-                    Engines.sayNow(this, item.text, targetLang, rateFor(item))
+                    Engines.sayQueued(this, item.text, targetLang, rateFor(item))        // договаривается до конца, не перебивается
                 }
             }
+            val speaking = Engines.isSpeaking()
             val sh = shown
-            if (sh != null && pos > sh.end + 300) { SubtitleOverlay.hide(this); shown = null }
+            val over = speaking && sh != null && pos > sh.end + 200
+            if (over) {
+                if (overSince == 0L) overSince = now
+                if (Cfg.pauseSpeech(this)) {                                                 // «видео ждёт, пока фраза договорит»
+                    if (!held) { held = true; heldAt = now; watch.guard(3000); pauseVid(player) }
+                    else if (now - heldAt > 40000) Engines.stopSpeaking()
+                } else if (now - overSince > 2500 && Cfg.speedHint(this) && now - lastHint > 60000) {
+                    lastHint = now
+                    SubtitleOverlay.show(this, "Не успевает озвучивать: ускорьте озвучку ползунком «Скорость озвучки» в меню или включите «Видео ждёт, пока фраза договорит».")
+                }
+            } else {
+                overSince = 0L
+                if (held) { held = false; watch.guard(3000); playVid(player) }
+            }
+            if (sh != null && pos > sh.end + 300 && !speaking) { SubtitleOverlay.hide(this); shown = null }
             delay(40)
         }
         st[3] += spoken.size
         saveStats("отрезок: фраз ${spoken.size}")
-        delay(600)                                                                       // последняя фраза договаривается
+        if (held) { watch.guard(3000); playVid(player) }
+        var wt = 0
+        while (Engines.isSpeaking() && wt < 250) { delay(100); wt++ }                    // последняя фраза договаривается до конца
         Engines.stopSpeaking(); SubtitleOverlay.hide(this)
         return p0 + blockMs
     }

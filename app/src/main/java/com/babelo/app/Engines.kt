@@ -53,6 +53,9 @@ object Engines {
     fun isSystemVoice(ctx: Context, lang: String) = Cfg.voiceId(ctx, lang)?.startsWith("sys") == true
     suspend fun speakSystem(ctx: Context, text: String, lang: String) { initTts(ctx); sys!!.speak(text, lang) }
     suspend fun sayNow(ctx: Context, text: String, lang: String, rate: Float) { initTts(ctx); sys!!.say(text, lang, rate) }
+    /** Фраза ставится в очередь: договаривается до конца, следующая звучит после неё. */
+    suspend fun sayQueued(ctx: Context, text: String, lang: String, rate: Float) { initTts(ctx); sys!!.say(text, lang, rate, true) }
+    fun isSpeaking(): Boolean = sys?.speaking() == true
     fun stopSpeaking() { runCatching { sys?.stop() } }
 
     @Synchronized fun release() {
@@ -176,7 +179,7 @@ class SystemTtsEngine(private val ctx: Context) {
         } finally { if (!done.isCompleted) runCatching { t.stop() } }
     }
     /** Starts speaking at once and returns (the synchronous mode schedules phrases by video time). */
-    suspend fun say(text: String, lang: String, rate: Float) {
+    suspend fun say(text: String, lang: String, rate: Float, queued: Boolean = false) {
         val t = ensure()
         configure(t, lang)
         t.setSpeechRate(rate)
@@ -188,10 +191,11 @@ class SystemTtsEngine(private val ctx: Context) {
         t.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(usage)
             .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
         val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, (Cfg.dubVolPct(ctx) / 100f).coerceIn(0.05f, 1f)) }
-        if (t.speak(text, TextToSpeech.QUEUE_FLUSH, params, "y" + System.nanoTime()) != TextToSpeech.SUCCESS)
+        if (t.speak(text, if (queued) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, params, "y" + System.nanoTime()) != TextToSpeech.SUCCESS)
             throw IllegalStateException("синтезатор отклонил запрос")
     }
     fun stop() { runCatching { tts?.stop() } }
+    fun speaking(): Boolean = runCatching { tts?.isSpeaking == true }.getOrDefault(false)
 
     suspend fun synth(text: String, lang: String): Audio {
         val t = ensure()

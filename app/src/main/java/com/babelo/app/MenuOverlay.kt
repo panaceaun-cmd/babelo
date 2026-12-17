@@ -73,6 +73,14 @@ object MenuOverlay {
         slider("Непрерывный: длина отрезка подгрузки", 1, 180, "sync_sec", 60) { "$it с" }
         slider("Слушать фразу", 2, 15, "phrase_sec", 5) { "$it с" }
         slider("Пауза конца фразы", 200, 1000, "pause_ms", 400) { "$it мс" }
+        val psBtn = button("") {}
+        fun psText() = "Видео ждёт, пока фраза договорит: " + (if (Cfg.pauseSpeech(ctx)) "вкл" else "выкл")
+        psBtn.text = psText()
+        psBtn.setOnClickListener { p.edit().putBoolean("pause_speech", !Cfg.pauseSpeech(ctx)).apply(); psBtn.text = psText() }
+        panel.addView(psBtn)
+        panel.addView(button("Не успевает озвучивать?") {
+            SubtitleOverlay.show(ctx, "Не успевает озвучивать: ускорьте озвучку ползунком «Скорость озвучки» или включите «Видео ждёт, пока фраза договорит».")
+        })
         slider("Скорость озвучки", 70, 150, "speed_pct", 100) { "$it %" }
         slider("Громкость перевода", 10, 200, "dub_vol", 100) { "$it %" }
         val chNames = listOf("Звук озвучки: медиа (оригинал слышно)", "Звук озвучки: будильник (оригинал заглушён)", "Звук озвучки: связь (оригинал заглушён)")
