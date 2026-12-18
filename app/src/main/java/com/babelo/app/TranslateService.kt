@@ -577,6 +577,8 @@ class TranslateService : Service() {
         val spoken = HashSet<SyncItem>()
         var shown: SyncItem? = null
         var held = false; var heldAt = 0L; var overSince = 0L; var lastHint = 0L
+        val atmo = Cfg.atmosphere(this) && Cfg.dubChannel(this) != 0       // на канале «медиа» оригинал и перевод не разделить
+        var origOff = true; var toggledAt = 0L
         played = 0L
         lastT = System.currentTimeMillis()
         while (true) {
@@ -586,6 +588,11 @@ class TranslateService : Service() {
             lastT = now
             val pos = MediaBridge.position(player) ?: break
             if (pos >= p0 + blockMs || played > blockMs * 2 + 30000) break
+            if (atmo && now - toggledAt > 400) {
+                val talking = Engines.isSpeaking() || syncItems.any { pos >= it.start - 350 && pos <= it.end + 500 }
+                if (talking && !origOff) { Duck.apply(this); origOff = true; toggledAt = now }          // говорит человек или голос перевода
+                else if (!talking && origOff) { Duck.restore(this); origOff = false; toggledAt = now }   // пауза в речи — слышна атмосфера видео
+            }
             for (item in syncItems.sortedBy { it.start }) {                              // фразы, что ещё доделываются, берутся по мере готовности
                 if (item in spoken || pos < item.start - 250) continue
                 spoken.add(item)
@@ -620,6 +627,7 @@ class TranslateService : Service() {
         st[3] += spoken.size
         saveStats("отрезок: фраз ${spoken.size}")
         if (held) { watch.guard(3000); playVid(player) }
+        if (atmo && !origOff) Duck.apply(this)                                           // договаривающий голос — без оригинала
         var wt = 0
         while (Engines.isSpeaking() && wt < 250) { delay(100); wt++ }                    // последняя фраза договаривается до конца
         Engines.stopSpeaking(); SubtitleOverlay.show(this, "✔ Отрезок переведён — подгружаю следующий")

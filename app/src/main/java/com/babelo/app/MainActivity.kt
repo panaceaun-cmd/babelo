@@ -166,6 +166,11 @@ class MainActivity : Activity() {
                 setOnCheckedChangeListener { _, c -> p.edit().putBoolean("pause_speech", c).apply() }
             })
             addView(Switch(this@MainActivity).apply {
+                text = "Оставлять звуки видео (музыку, шум), когда никто не говорит (нужен звук озвучки «будильник» или «связь»)"
+                isChecked = p.getBoolean("atmosphere", true)
+                setOnCheckedChangeListener { _, c -> p.edit().putBoolean("atmosphere", c).apply() }
+            })
+            addView(Switch(this@MainActivity).apply {
                 text = "Жест: 3 пальца прижать и держать 0,6 с (включается только пока играет звук; по умолчанию выключен)"
                 isChecked = p.getBoolean("gesture", false)
                 setOnCheckedChangeListener { _, c -> p.edit().putBoolean("gesture", c).apply() }

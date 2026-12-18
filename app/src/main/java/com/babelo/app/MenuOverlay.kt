@@ -85,6 +85,11 @@ object MenuOverlay {
         psBtn.text = psText()
         psBtn.setOnClickListener { p.edit().putBoolean("pause_speech", !Cfg.pauseSpeech(ctx)).apply(); psBtn.text = psText() }
         panel.addView(psBtn)
+        val atBtn = button("") {}
+        fun atText() = "Звуки видео, пока никто не говорит: " + (if (Cfg.atmosphere(ctx)) "вкл" else "выкл")
+        atBtn.text = atText()
+        atBtn.setOnClickListener { p.edit().putBoolean("atmosphere", !Cfg.atmosphere(ctx)).apply(); atBtn.text = atText() }
+        panel.addView(atBtn)
         panel.addView(button("Не успевает озвучивать?") {
             SubtitleOverlay.show(ctx, "Не успевает озвучивать: ускорьте озвучку ползунком «Скорость озвучки» или включите «Видео ждёт, пока фраза договорит».")
         })
