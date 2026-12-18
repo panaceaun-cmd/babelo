@@ -33,6 +33,7 @@ object SubtitleOverlay {
             wm.addView(this, lp); view = this
         }
         v.text = text
+        v.textSize = Cfg.p(ctx).getInt("sub_size", 20).toFloat()
         hideTask?.let { h.removeCallbacks(it) }
         if (autoHideMs > 0) { hideTask = Runnable { hide(ctx) }; h.postDelayed(hideTask!!, autoHideMs) }
     }

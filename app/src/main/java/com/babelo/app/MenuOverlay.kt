@@ -78,6 +78,7 @@ object MenuOverlay {
         slider("Прерывистый: сколько раз повторить", 1, 10, "repeats", 1) { "$it" }
         slider("Непрерывный: длина отрезка подгрузки", 1, 180, "sync_sec", 60) { "$it с" }
         slider("Слушать фразу", 2, 15, "phrase_sec", 5) { "$it с" }
+        slider("Размер шрифта субтитров", 12, 48, "sub_size", 20) { "$it" }
         slider("Пауза конца фразы", 200, 1000, "pause_ms", 400) { "$it мс" }
         val psBtn = button("") {}
         fun psText() = "Видео ждёт, пока фраза договорит: " + (if (Cfg.pauseSpeech(ctx)) "вкл" else "выкл")

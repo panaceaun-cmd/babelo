@@ -140,6 +140,7 @@ class MainActivity : Activity() {
             addView(slider("Непрерывный: длина отрезка подгрузки вперёд (1–180)", 1, 180, "sync_sec", 60) { "$it с" })
             addView(slider("Потоки распознавания (больше — быстрее, но жарче и тяжелее)", 2, 8, "threads", 4) { "$it" })
             addView(slider("Слушать фразу не дольше", 2, 15, "phrase_sec", 5) { "$it с" })
+            addView(slider("Размер шрифта субтитров", 12, 48, "sub_size", 20) { "$it" })
             addView(slider("Пауза, после которой фраза считается законченной", 200, 1000, "pause_ms", 400) { "$it мс" })
             addView(slider("Скорость озвучки", 70, 150, "speed_pct", 100) { "$it %" })
             addView(slider("Громкость перевода", 10, 200, "dub_vol", 100) { "$it %" })
