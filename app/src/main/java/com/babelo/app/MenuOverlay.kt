@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.*
 
@@ -29,7 +30,12 @@ object MenuOverlay {
             setBackgroundColor(Color.argb(238, 28, 28, 32))
         }
         fun label(t: String) = TextView(ctx).apply { text = t; setTextColor(Color.WHITE); textSize = 14f; setPadding(0, dp(10), 0, 0) }
-        fun button(t: String, f: () -> Unit) = Button(ctx).apply { text = t; isAllCaps = false; setOnClickListener { f() } }
+        var pillN = 0
+        fun button(t: String, f: () -> Unit) = Button(ctx).apply {
+            text = t; isAllCaps = false; setOnClickListener { f() }
+            Pill.style(this, pillN++ % 5)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        }
         fun slider(name: String, min: Int, max: Int, key: String, def: Int, fmt: (Int) -> String) {
             val cur = p.getInt(key, def)
             val t = label("$name: ${fmt(cur)}")

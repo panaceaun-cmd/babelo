@@ -43,7 +43,13 @@ class MainActivity : Activity() {
         adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, items); setSelection(sel.coerceAtLeast(0))
     }
     private fun tv(t: String) = TextView(this).apply { text = t; setPadding(0, 24, 0, 0) }
-    private fun btn(t: String, a: () -> Unit) = Button(this).apply { text = t; setOnClickListener { a() } }
+    private var btnN = 0
+    private fun btn(t: String, a: () -> Unit) = Button(this).apply {
+        text = t; setOnClickListener { a() }
+        Pill.style(this, if (t.startsWith("Полное закрытие")) Pill.NAVY else btnN++ % 5)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            .apply { topMargin = (10 * resources.displayMetrics.density).toInt() }
+    }
     private fun slider(label: String, min: Int, max: Int, key: String, def: Int, fmt: (Int) -> String): LinearLayout {
         val cur = p.getInt(key, def)
         val t = TextView(this).apply { text = label + ": " + fmt(cur); setPadding(0, 24, 0, 0) }
@@ -110,7 +116,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; setPadding(48, 96, 48, 48)
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
-                addView(TextView(this@MainActivity).apply { text = "Babelo"; textSize = 28f },
+                addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.babelo_banner); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER },
                     LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 addView(TextView(this@MainActivity).apply {                    // ✕ top right: minimise the app
                     text = "✕"; textSize = 28f; setPadding(32, 8, 8, 8)
