@@ -50,7 +50,7 @@ object MenuOverlay {
             panel.addView(t); panel.addView(sb)
         }
         val header = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        header.addView(label("Video Translation — перевод идёт").apply { textSize = 17f; typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, 0) },
+        header.addView(android.widget.ImageView(ctx).apply { setImageResource(R.drawable.babelo_banner); adjustViewBounds = true; scaleType = android.widget.ImageView.ScaleType.FIT_CENTER },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(TextView(ctx).apply {                                   // ✕ top right: fold the menu away
             text = "✕"; textSize = 22f; setTextColor(Color.WHITE); setPadding(dp(16), dp(4), dp(4), dp(4))

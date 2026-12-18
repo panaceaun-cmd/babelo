@@ -246,7 +246,7 @@ class TranslateService : Service() {
                 var pipelined = false
                 if (canPause) gate = true
                 try {
-                    if (!loaded) { SubtitleOverlay.show(this@TranslateService, "Video Translation: загрузка моделей…"); eng.await(); loaded = true }
+                    if (!loaded) { SubtitleOverlay.show(this@TranslateService, "⏳ Подождите: загружаю модели распознавания и перевода (первый раз — до минуты). Скоро начнётся перевод"); eng.await(); SubtitleOverlay.show(this@TranslateService, "✅ Модели загружены — перевод начинается", 2500); loaded = true }
                     if (canPause) pauseVid(player)
                     val (text, detected) = stt.transcribe(ph.pcm, RATE, sourceLang)
                     val secs = ph.pcm.size / RATE.toFloat()
@@ -522,8 +522,8 @@ class TranslateService : Service() {
                 } catch (e: SyncRestart) {
                     first = true; next = null
                     Engines.stopSpeaking(); Duck.restore(this); gate = false; phase = PH_OFF
-                    SubtitleOverlay.hide(this)
-                    delay(300)
+                    SubtitleOverlay.show(this, "🔄 " + (e.message ?: "видео изменилось").replaceFirstChar { it.uppercase() } + " — подгрузка начинается заново, подождите")
+                    delay(600)
                 }
             }
         } finally { syncCleanup() }
@@ -549,22 +549,31 @@ class TranslateService : Service() {
         while (true) {
             val now = System.currentTimeMillis()
             watch.check()?.let { throw SyncRestart(it) }
-            if (isPlaying(player)) played += now - lastT else Engines.stopSpeaking()
+            val playingNow = isPlaying(player)
+            if (playingNow) played += now - lastT else Engines.stopSpeaking()
             lastT = now
             val pos = MediaBridge.position(player) ?: p0
             if (pos >= p0 + blockMs || played > blockMs * 2 + 30000) break
             val pct = ((pos - p0) * 100 / blockMs).toInt().coerceIn(0, 100)
-            SubtitleOverlay.show(this, "Непрерывный перевод: подгрузка $pct %" + if (first) " (оригинал слышно один раз)" else " (без звука)")
+            val leftS = ((p0 + blockMs - pos) / 1000).coerceAtLeast(0)
+            SubtitleOverlay.show(this, if (playingNow)
+                "⏳ Подождите, скоро начнётся перевод\nподгрузка $pct % · осталось ≈ $leftS с · " + (if (first) "оригинал слышно один раз" else "видео идёт без звука")
+                else "⏸ Видео на паузе — нажмите Play, подгрузка продолжится\n(сейчас $pct %)")
             if (!first && !unmuted && pos - p0 > 6000 && loudFrames.get() == 0) { Duck.restore(this); unmuted = true }   // без звука запись ничего не слышит
             delay(150)
         }
         var w = 0
-        while (pending.get() > 0 && syncItems.isEmpty() && w < 40) { delay(200); w++ }      // ждём только первые фразы
+        while (pending.get() > 0 && syncItems.isEmpty() && w < 40) {                       // ждём только первые фразы
+            SubtitleOverlay.show(this, "⏳ Перевожу первые фразы — подождите, перевод вот-вот начнётся\nосталось фраз в очереди: ${pending.get()}")
+            delay(200); w++
+        }
+        SubtitleOverlay.show(this, "▶ Подгрузка завершена — возвращаюсь к началу отрезка, сейчас пойдёт перевод")
         phase = PH_PLAY; gate = true
         Duck.apply(this)
         watch.guard(4000)
         if (!seekAndWait(player, p0)) throw IllegalStateException("перемотка плеера не сработала: вернуться к началу отрезка не удалось")
-        SubtitleOverlay.hide(this)
+        SubtitleOverlay.show(this, "▶ Идёт перевод (голос и субтитры)")
+        var userPaused = false
         val spoken = HashSet<SyncItem>()
         var shown: SyncItem? = null
         var held = false; var heldAt = 0L; var overSince = 0L; var lastHint = 0L
@@ -586,13 +595,16 @@ class TranslateService : Service() {
                     Engines.sayQueued(this, item.text, targetLang, rateFor(item))        // договаривается до конца, не перебивается
                 }
             }
+            if (!held && !isPlaying(player)) {
+                if (!userPaused) { userPaused = true; SubtitleOverlay.show(this, "⏸ Видео на паузе — перевод ждёт. Нажмите Play, и перевод продолжится") }
+            } else if (userPaused) { userPaused = false; SubtitleOverlay.show(this, "▶ Идёт перевод (голос и субтитры)") }
             val speaking = Engines.isSpeaking()
             val sh = shown
             val over = speaking && sh != null && pos > sh.end + 200
             if (over) {
                 if (overSince == 0L) overSince = now
                 if (Cfg.pauseSpeech(this)) {                                                 // «видео ждёт, пока фраза договорит»
-                    if (!held) { held = true; heldAt = now; watch.guard(3000); pauseVid(player) }
+                    if (!held) { held = true; heldAt = now; watch.guard(3000); pauseVid(player); SubtitleOverlay.show(this, "⏸ Короткая пауза: жду, пока договорит фразу перевода") }
                     else if (now - heldAt > 40000) Engines.stopSpeaking()
                 } else if (now - overSince > 2500 && Cfg.speedHint(this) && now - lastHint > 60000) {
                     lastHint = now
@@ -600,9 +612,9 @@ class TranslateService : Service() {
                 }
             } else {
                 overSince = 0L
-                if (held) { held = false; watch.guard(3000); playVid(player) }
+                if (held) { held = false; watch.guard(3000); playVid(player); SubtitleOverlay.show(this, "▶ Идёт перевод (голос и субтитры)") }
             }
-            if (sh != null && pos > sh.end + 300 && !speaking) { SubtitleOverlay.hide(this); shown = null }
+            if (sh != null && pos > sh.end + 300 && !speaking) { SubtitleOverlay.show(this, "▶ Идёт перевод (голос и субтитры)"); shown = null }
             delay(40)
         }
         st[3] += spoken.size
@@ -610,7 +622,7 @@ class TranslateService : Service() {
         if (held) { watch.guard(3000); playVid(player) }
         var wt = 0
         while (Engines.isSpeaking() && wt < 250) { delay(100); wt++ }                    // последняя фраза договаривается до конца
-        Engines.stopSpeaking(); SubtitleOverlay.hide(this)
+        Engines.stopSpeaking(); SubtitleOverlay.show(this, "✔ Отрезок переведён — подгружаю следующий")
         return p0 + blockMs
     }
 
