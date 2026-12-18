@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import org.json.JSONArray
 import java.io.File
@@ -38,6 +39,24 @@ object Updater {
             }
         }
         return best
+    }
+
+    /** Тихая проверка при открытии приложения: если вышла новая сборка, спрашивает «Установить сейчас?». */
+    fun autoCheck(a: Activity) {
+        Thread {
+            try {
+                val info = latest() ?: return@Thread
+                val cur = current(a)
+                if (info.build > cur) a.runOnUiThread {
+                    if (a.isFinishing || a.isDestroyed) return@runOnUiThread
+                    android.app.AlertDialog.Builder(a)
+                        .setTitle("Вышла новая версия")
+                        .setMessage("Сборка ${info.build} (у вас $cur). Установить сейчас? Настройки и модели сохранятся.")
+                        .setPositiveButton("Установить") { _, _ -> run(a) { t -> Toast.makeText(a, t, Toast.LENGTH_SHORT).show() } }
+                        .setNegativeButton("Позже", null).show()
+                }
+            } catch (_: Exception) { /* нет сети — молча */ }
+        }.start()
     }
 
     /** Проверить, скачать, установить. say(текст) вызывается в главном потоке. */

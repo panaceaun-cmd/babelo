@@ -155,6 +155,11 @@ class MainActivity : Activity() {
                 } else Toast.makeText(this@MainActivity, "Потяните шторку вниз → ✎ → перетащите плитку Video Translation", Toast.LENGTH_LONG).show()
             })
             addView(Switch(this@MainActivity).apply {
+                text = "Проверять обновления при открытии приложения"
+                isChecked = p.getBoolean("auto_update", true)
+                setOnCheckedChangeListener { _, c -> p.edit().putBoolean("auto_update", c).apply() }
+            })
+            addView(Switch(this@MainActivity).apply {
                 text = "Видео ждёт, пока фраза договорит (если голос не успевает, фраза не обрывается)"
                 isChecked = p.getBoolean("pause_speech", false)
                 setOnCheckedChangeListener { _, c -> p.edit().putBoolean("pause_speech", c).apply() }
@@ -226,7 +231,11 @@ class MainActivity : Activity() {
 
     override fun onDestroy() { probe?.shutdown(); super.onDestroy() }
 
-    override fun onResume() { super.onResume(); refreshInfo() }
+    private var updChecked = false
+    override fun onResume() {
+        super.onResume(); refreshInfo()
+        if (!updChecked && p.getBoolean("auto_update", true)) { updChecked = true; Updater.autoCheck(this) }   // один раз за запуск
+    }
 
     private fun refreshInfo() {
         if (!::info.isInitialized) return
