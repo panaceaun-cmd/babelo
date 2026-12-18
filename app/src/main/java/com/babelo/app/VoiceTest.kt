@@ -6,7 +6,7 @@ import android.content.Context
 object VoiceTest {
     suspend fun run(ctx: Context, lang: String): String {
         Engines.initTts(ctx)
-        val text = when (lang) { "ru" -> "Привет! Это проверка голоса Babelo."; else -> "Hello! This is a Babelo voice test." }
+        val text = when (lang) { "ru" -> "Привет! Это проверка голоса Video Translation."; else -> "Hello! This is a Video Translation voice test." }
         Duck.apply(ctx)
         try {
             if (Engines.isSystemVoice(ctx, lang)) {

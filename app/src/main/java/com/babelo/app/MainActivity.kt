@@ -71,7 +71,7 @@ class MainActivity : Activity() {
         if (intent.getBooleanExtra("consent", false)) { askConsent(); return }
         requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.POST_NOTIFICATIONS), 2)
         p = Cfg.p(this)
-        p.edit().putBoolean("closed", false).apply()                    // opening Babelo wakes everything up again
+        p.edit().putBoolean("closed", false).apply()                    // opening Video Translation wakes everything up again
         GestureService.instance?.refresh()
         if (p.getBoolean("bubble", false)) FloatingButton.show(this)
         val names = langs.keys.toList()
@@ -145,14 +145,14 @@ class MainActivity : Activity() {
             addView(slider("Громкость перевода", 10, 200, "dub_vol", 100) { "$it %" })
 
             addView(tv("— Запуск перевода —"))
-            addView(btn("Добавить плитку «Babelo» в быстрые настройки (без задержки касаний)") {
+            addView(btn("Добавить плитку «Video Translation» в быстрые настройки (без задержки касаний)") {
                 if (Build.VERSION.SDK_INT >= 33) {
                     runCatching {
                         getSystemService(StatusBarManager::class.java).requestAddTileService(
-                            ComponentName(this@MainActivity, BabeloTile::class.java), "Babelo",
+                            ComponentName(this@MainActivity, BabeloTile::class.java), "Video Translation",
                             Icon.createWithResource(this@MainActivity, R.drawable.ic_tile), mainExecutor) { _ -> }
                     }
-                } else Toast.makeText(this@MainActivity, "Потяните шторку вниз → ✎ → перетащите плитку Babelo", Toast.LENGTH_LONG).show()
+                } else Toast.makeText(this@MainActivity, "Потяните шторку вниз → ✎ → перетащите плитку Video Translation", Toast.LENGTH_LONG).show()
             })
             addView(Switch(this@MainActivity).apply {
                 text = "Видео ждёт, пока фраза договорит (если голос не успевает, фраза не обрывается)"
@@ -180,7 +180,7 @@ class MainActivity : Activity() {
                 setOnCheckedChangeListener { _, c -> p.edit().putBoolean("pause_video", c).apply() }
             })
             addView(Switch(this@MainActivity).apply {
-                text = "Не переспрашивать разрешение на захват звука (в шторке остаётся тихое уведомление «Babelo готов»)"
+                text = "Не переспрашивать разрешение на захват звука (в шторке остаётся тихое уведомление «Video Translation готов»)"
                 isChecked = Cfg.keepReady(this@MainActivity)
                 setOnCheckedChangeListener { _, c -> p.edit().putBoolean("keep_ready", c).apply() }
             })
@@ -233,7 +233,7 @@ class MainActivity : Activity() {
         val on = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
             ?.contains(packageName) == true
         val nl = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")?.contains(packageName) == true
-        info.text = "Служба Babelo: " + (if (on) "включена" else "ВЫКЛЮЧЕНА — нужна только для жеста") +
+        info.text = "Служба Video Translation: " + (if (on) "включена" else "ВЫКЛЮЧЕНА — нужна только для жеста") +
             "\nДоступ к уведомлениям: " + (if (nl) "включён" else "ВЫКЛЮЧЕН — без него нет синхронного перевода, паузы и перемотки") +
             "\nЖест: " + p.getString("gesture_status", "—") +
             "\nОзвучка: " + p.getString("dub_info", "ещё не звучала") +

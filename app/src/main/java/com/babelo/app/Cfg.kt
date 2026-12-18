@@ -19,7 +19,7 @@ object Cfg {
     fun pauseVideo(c: Context) = p(c).getBoolean("pause_video", true)   // pause the video while a phrase is translated
     fun syncSec(c: Context) = p(c).getInt("sync_sec", 60)             // length of one block of "synchronous translation"
     fun threads(c: Context) = p(c).getInt("threads", 4)               // CPU threads of speech recognition
-    fun closed(c: Context) = p(c).getBoolean("closed", false)         // "full close": everything stays off until Babelo is opened
+    fun closed(c: Context) = p(c).getBoolean("closed", false)         // "full close": everything stays off until Video Translation is opened
     // режима «Обычный» больше нет: только continuous (непрерывный) или interrupted (прерывистый); старое значение — непрерывный
     fun mode(c: Context): String = if (p(c).getString("mode", "continuous") == "interrupted") "interrupted" else "continuous"
     fun pauseS(c: Context) = p(c).getInt("pause_s", 2)                    // interrupted: pause between phrase and translation, s

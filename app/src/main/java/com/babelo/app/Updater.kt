@@ -66,7 +66,7 @@ object Updater {
                 } }
                 a.runOnUiThread {
                     if (!a.packageManager.canRequestPackageInstalls()) {
-                        say("Разрешите Babelo устанавливать приложения и нажмите кнопку обновления ещё раз.")
+                        say("Разрешите Video Translation устанавливать приложения и нажмите кнопку обновления ещё раз.")
                         a.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.packageName)))
                     } else {
                         say("Скачано. Подтвердите установку в окне Android.")

@@ -6,13 +6,13 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 
-/** Quick-settings tile: zero touch latency, no icon on screen. Pull down the shade -> tap "Babelo". */
+/** Quick-settings tile: zero touch latency, no icon on screen. Pull down the shade -> tap "Video Translation". */
 class BabeloTile : TileService() {
     override fun onStartListening() = refresh()
     private fun refresh() {
         qsTile?.apply {
             state = if (TranslateService.running) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-            label = "Babelo"; updateTile()
+            label = "Video Translation"; updateTile()
         }
     }
     override fun onClick() {
