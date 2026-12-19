@@ -9,7 +9,7 @@ import android.os.Bundle
 
 /**
  * Invisible (transparent) host for Android's own "share screen" window, so that window appears
- * directly over the video with nothing of Video Translation around it. The window's text and buttons are Android's.
+ * directly over the video with nothing of Super Translation Panacea around it. The window's text and buttons are Android's.
  */
 class ConsentActivity : Activity() {
     override fun onCreate(s: Bundle?) {

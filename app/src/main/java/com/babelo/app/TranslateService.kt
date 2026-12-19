@@ -94,11 +94,11 @@ class TranslateService : Service() {
 
     private fun channel(): String {
         getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel("b", "Video Translation", NotificationManager.IMPORTANCE_LOW))
+            .createNotificationChannel(NotificationChannel("b", "Super Translation Panacea", NotificationManager.IMPORTANCE_LOW))
         return "b"
     }
     private fun notif(text: String) = Notification.Builder(this, channel()).setSmallIcon(R.drawable.ic_tile)
-        .setContentTitle("Video Translation").setContentText(text).setOngoing(true).build()
+        .setContentTitle("Super Translation Panacea").setContentText(text).setOngoing(true).build()
     private fun updateNotif(text: String) =
         runCatching { getSystemService(NotificationManager::class.java).notify(1, notif(text)) }
 
@@ -109,7 +109,7 @@ class TranslateService : Service() {
         lastError(t)
         runCatching { stopTranslating() }
         if (!armed) runCatching { quit() }
-        SubtitleOverlay.show(this, "Video Translation остановлен: ${t.message ?: t.javaClass.simpleName}".take(120), 6000, true)
+        SubtitleOverlay.show(this, "Super Translation Panacea остановлен: ${t.message ?: t.javaClass.simpleName}".take(120), 6000, true)
     }
 
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
@@ -123,7 +123,7 @@ class TranslateService : Service() {
             if (projection == null && projectionData == null) {          // no permission yet: ask (first time only)
                 startActivity(Toggle.consentIntent(this)); quit(); return START_NOT_STICKY
             }
-            startForeground(1, notif("Video Translation готов"), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            startForeground(1, notif("Super Translation Panacea готов"), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
             if (projection == null) {
                 val data = projectionData!!; projectionData = null          // Android 14+: consent token is single-use
                 projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(projectionCode, data)
@@ -149,7 +149,7 @@ class TranslateService : Service() {
         releaseJob?.cancel(); st.fill(0); saveStats("—"); gate = false; phase = PH_OFF; syncOn = false
         targetLang = Cfg.targetLang(this); sourceLang = Cfg.sourceLang(this)
         SubtitleOverlay.enabled = true
-        SubtitleOverlay.show(this, "Video Translation: перевод включён", 2500)
+        SubtitleOverlay.show(this, "Super Translation Panacea: перевод включён", 2500)
         // our own AudioTrack is excluded from capture (no feedback loop); gate handles the phone's own speech engine
         val cfg = AudioPlaybackCaptureConfiguration.Builder(projection!!)
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
@@ -165,12 +165,12 @@ class TranslateService : Service() {
         playerRef = player
         seekableRef = MediaBridge.canSeek(player)
         MediaBridge.play(this, player)                    // the video starts by itself
-        running = true; notifyState(); updateNotif("Video Translation: перевод идёт")
+        running = true; notifyState(); updateNotif("Super Translation Panacea: перевод идёт")
 
         job = scope.launch(CoroutineExceptionHandler { _, t -> fail(t) }) {
             if (ModelStore.missing(this@TranslateService, targetLang).isNotEmpty()) {
                 stopTranslating()
-                SubtitleOverlay.show(this@TranslateService, "Video Translation: модели ещё не скачаны, откройте приложение", 4000, true)
+                SubtitleOverlay.show(this@TranslateService, "Super Translation Panacea: модели ещё не скачаны, откройте приложение", 4000, true)
                 return@launch
             }
             // models load in parallel with listening: the video plays, first phrases wait in the queue
@@ -644,7 +644,7 @@ class TranslateService : Service() {
         if (paused) { runCatching { MediaBridge.play(this, playerRef) }; paused = false }   // resume the video we paused
         SubtitleOverlay.enabled = false; SubtitleOverlay.hide(this); MenuOverlay.hide(this)
         if (was) {
-            notifyState(); updateNotif("Video Translation готов — нажмите кнопку или сделайте жест")
+            notifyState(); updateNotif("Super Translation Panacea готов — нажмите кнопку или сделайте жест")
             releaseJob = scope.launch { delay(180_000); if (!running) Engines.release() }   // free memory when idle
         }
     }

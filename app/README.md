@@ -1,4 +1,4 @@
-# Babelo — pinch-to-translate any audio/video (Android 11+, minSdk 30)
+# Super Translation Panacea — pinch-to-translate any audio/video (Android 11+, minSdk 30)
 Gesture: 3 fingers converge to center -> toggles live dubbing + subtitles.
 Setup: build in Android Studio, add engines (Stt/Translator/Tts), grant overlay + accessibility + capture.
 Limits: DRM apps (Netflix etc.) and apps that opt out of capture are silent to AudioPlaybackCapture.

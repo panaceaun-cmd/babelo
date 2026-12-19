@@ -59,7 +59,7 @@ object Toggle {
 object FullClose {
     fun run(c: Context) {
         val ctx = c.applicationContext
-        Cfg.p(ctx).edit().putBoolean("closed", true).commit()          // gesture and the 🌐 button stay off until Video Translation is opened again
+        Cfg.p(ctx).edit().putBoolean("closed", true).commit()          // gesture and the 🌐 button stay off until Super Translation Panacea is opened again
         MenuOverlay.hide(ctx)
         FloatingButton.hide(ctx)
         SubtitleOverlay.enabled = false; SubtitleOverlay.hide(ctx)
