@@ -31,4 +31,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk Super-Translation-Panacea.apk
-          gh release create "apk-${{ github.run_number }}" Super-Translation-Panacea.apk --title "Video Translation Android ${{ github.run_number }}" --notes "APK. The app updates itself with the Update button."
+          gh release create "apk-${{ github.run_number }}" Super-Translation-Panacea.apk --title "Super Translation Panacea Android ${{ github.run_number }}" --notes "APK. The app updates itself with the Update button."
