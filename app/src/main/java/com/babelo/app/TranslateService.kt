@@ -11,6 +11,7 @@ import android.media.session.PlaybackState
 import android.os.IBinder
 import android.service.quicksettings.TileService
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import java.util.concurrent.CopyOnWriteArrayList
@@ -339,7 +340,12 @@ class TranslateService : Service() {
                 }
             }
             val queue = Channel<Phrase>(64, BufferOverflow.DROP_OLDEST)   // stale phrases are dropped by age
-            val consumer = launch { for (ph in queue) process(ph) }
+            val gatePar = kotlinx.coroutines.sync.Semaphore(3)                // online: up to 3 phrases of the prepared block are recognised and translated at once
+            val consumer = launch {
+                for (ph in queue) {
+                    if (ph.prep && !Cfg.offline(this@TranslateService)) launch { gatePar.withPermit { process(ph) } } else process(ph)
+                }
+            }
             val raw = ShortArray(CAP / 10 * 2); val buf = ShortBuf()
             var silent = 0; var startPos: Long? = null
             try {
@@ -531,7 +537,8 @@ class TranslateService : Service() {
     }
 
     private suspend fun syncCycle(player: MediaController, first: Boolean, startAt: Long?): Long {
-        val blockMs = Cfg.syncSec(this).coerceAtLeast(1) * 1000L
+        val fullMs = Cfg.syncSec(this).coerceAtLeast(1) * 1000L
+        val blockMs = if (first) minOf(fullMs, 15000L) else fullMs            // the first block is short: the translation starts after ~15 s
         val watch = SyncWatch(player)
         if (startAt != null) {
             val cur = MediaBridge.position(player)
@@ -544,6 +551,8 @@ class TranslateService : Service() {
         syncItems.clear(); pending.set(0); loudFrames.set(0)
         gate = false; phase = PH_PREP
         if (first) { Duck.restore(this); watch.guard(2500); MediaBridge.play(this, player) } else Duck.apply(this)
+        val fast = Cfg.prepSpeed(this)
+        if (fast > 1.01f) { watch.guard(1500); runCatching { player.transportControls.setPlaybackSpeed(fast) } }   // quicker preparation of the block (own player and players that allow it)
         var unmuted = false
         var played = 0L
         var lastT = System.currentTimeMillis()
@@ -568,7 +577,8 @@ class TranslateService : Service() {
             SubtitleOverlay.show(this, "⏳ Перевожу первые фразы — подождите, перевод вот-вот начнётся\nосталось фраз в очереди: ${pending.get()}")
             delay(200); w++
         }
-        SubtitleOverlay.show(this, "▶ Подгрузка завершена — возвращаюсь к началу отрезка, сейчас пойдёт перевод")
+        runCatching { player.transportControls.setPlaybackSpeed(1f) }
+                SubtitleOverlay.show(this, "▶ Подгрузка завершена — возвращаюсь к началу отрезка, сейчас пойдёт перевод")
         phase = PH_PLAY; gate = true
         Duck.apply(this)
         watch.guard(4000)

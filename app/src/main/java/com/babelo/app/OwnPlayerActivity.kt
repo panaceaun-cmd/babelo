@@ -55,6 +55,7 @@ class OwnPlayerActivity : Activity() {
     private var askedFocus = false
     private var loaded = false
     private var wantPlay = true
+    private var rate = 1f
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -70,6 +71,7 @@ class OwnPlayerActivity : Activity() {
         s.setCallback(object : MediaSession.Callback() {
             override fun onPlay() { wantPlay = true; js("var v=document.querySelector('video');if(v)v.play();") }
             override fun onPause() { wantPlay = false; js("var v=document.querySelector('video');if(v)v.pause();") }
+            override fun onSetPlaybackSpeed(speed: Float) { rate = speed.coerceIn(0.5f, 2.5f); js("var v=document.querySelector('video');if(v){v.playbackRate=$rate;}") }
             override fun onSeekTo(pos: Long) { js("var v=document.querySelector('video');if(v)v.currentTime=${pos / 1000.0};") }
         })
         s.isActive = true; session = s
@@ -113,7 +115,7 @@ class OwnPlayerActivity : Activity() {
     private fun setState(st: Int, pos: Long) {
         session?.setPlaybackState(PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SEEK_TO)
-            .setState(st, pos, if (st == PlaybackState.STATE_PLAYING) 1f else 0f, SystemClock.elapsedRealtime()).build())
+            .setState(st, pos, if (st == PlaybackState.STATE_PLAYING) rate else 0f, SystemClock.elapsedRealtime()).build())
     }
 
     private val poll = object : Runnable {
