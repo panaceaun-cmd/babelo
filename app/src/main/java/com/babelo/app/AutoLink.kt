@@ -57,6 +57,11 @@ object AutoLink {
             }
         }
         info(ctx, sb.toString())
+        if (found == null && c.packageName?.contains("youtube") == true) {        // no id in the metadata: find this very video by its title and channel
+            val title = md.getString(android.media.MediaMetadata.METADATA_KEY_TITLE)
+            val ch = md.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST) ?: ""
+            if (!title.isNullOrBlank()) found = "https://m.youtube.com/results?search_query=" + java.net.URLEncoder.encode("$title $ch".trim(), "UTF-8")
+        }
         return found
     }
 

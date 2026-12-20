@@ -64,7 +64,9 @@ class OwnPlayerActivity : Activity() {
             setBackgroundColor(Color.BLACK)
             settings.javaScriptEnabled = true; settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
-            webViewClient = WebViewClient(); webChromeClient = WebChromeClient()
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(v: WebView, u: String?) { if (u != null && u.contains("/results?search_query")) pickFirst(0) }
+            }; webChromeClient = WebChromeClient()
         }
         setContentView(FrameLayout(this).apply { addView(web, ViewGroup.LayoutParams(-1, -1)) })
         val s = MediaSession(this, "SuperTranslationPlayer")
@@ -106,6 +108,14 @@ class OwnPlayerActivity : Activity() {
             .setMessage("В YouTube: Поделиться → Копировать ссылку, потом вернитесь сюда — или выберите «Поделиться → Super Translation Panacea». Можно вставить ссылку здесь.")
             .setView(et).setPositiveButton("Открыть") { _, _ -> firstUrl(et.text.toString())?.let { load(it) } ?: finish() }
             .setNegativeButton("Отмена") { _, _ -> finish() }.setOnCancelListener { finish() }.show()
+    }
+
+    /** The link was found by title: open the first search result (the video itself). */
+    private fun pickFirst(n: Int) {
+        if (n > 20 || isFinishing) return
+        js("var a=document.querySelector('a[href*=\"/watch?v=\"]'); if(a){location.href=a.href;return 'ok'} return ''") { r ->
+            if (!r.contains("ok")) web.postDelayed({ pickFirst(n + 1) }, 500)
+        }
     }
 
     private fun js(code: String, cb: ((String) -> Unit)? = null) {
