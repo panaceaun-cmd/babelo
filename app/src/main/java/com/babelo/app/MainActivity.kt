@@ -282,7 +282,16 @@ class MainActivity : Activity() {
         }
         wh.onPick { i ->
             val k = whisperLabels.values.toList()[i]
-            if (Cfg.whisper(this) != k) { p.edit().putString("whisper", k).apply(); autoDownload() }
+            if (Cfg.whisper(this) != k) {
+                val order = listOf("tiny", "base", "small", "turbo"); val rec = Hardware.check(this)
+                if (order.indexOf(k) > order.indexOf(rec.whisper)) {
+                    android.app.AlertDialog.Builder(this).setTitle("Модель может не потянуть")
+                        .setMessage("Вы выбрали «" + Hardware.label(k) + "». " + Hardware.text(rec) + "\n\nЭта модель тяжелее рекомендованной: она может работать медленно, не успевать за речью или закрыть приложение из-за нехватки памяти. Всё равно использовать?")
+                        .setPositiveButton("Всё равно использовать") { _, _ -> p.edit().putString("whisper", k).apply(); autoDownload() }
+                        .setNegativeButton("Отмена") { _, _ -> wh.setSelection(whisperLabels.values.indexOf(Cfg.whisper(this)).coerceAtLeast(0)) }
+                        .setCancelable(false).show()
+                } else { p.edit().putString("whisper", k).apply(); autoDownload() }
+            }
         }
         voice.onPick { i ->
             val code = Cfg.targetLang(this); val id = voiceIds.getOrNull(i) ?: return@onPick
