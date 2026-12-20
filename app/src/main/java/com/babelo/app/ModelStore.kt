@@ -38,13 +38,16 @@ object ModelStore {
     private fun voiceOk(c: Context, l: String) =
         File(voiceDir(c, l), "model.onnx").exists() && File(root(c), "espeak-ng-data").exists()
     fun isSystemVoice(c: Context, lang: String) = Cfg.voiceId(c, lang)?.startsWith("sys") == true
-    fun missing(c: Context, lang: String) = buildList {
-        if (!whisperOk(c)) add("whisper"); if (!isSystemVoice(c, lang) && !voiceOk(c, lang)) add("voice_$lang")
+    fun whisperReady(c: Context) = whisperOk(c)
+    /** whisper: нужна ли модель распознавания (в онлайн-режиме не нужна, пока её не выбрали вручную). */
+    fun missing(c: Context, lang: String, whisper: Boolean = Cfg.offline(c)) = buildList {
+        if (whisper && !whisperOk(c)) add("whisper"); if (!isSystemVoice(c, lang) && !voiceOk(c, lang)) add("voice_$lang")
     }
 
     /** Blocking; run on a background thread. onProgress(percent, label). */
-    fun download(c: Context, lang: String, onProgress: (Int, String) -> Unit) {
-        val miss = missing(c, lang)
+    fun download(c: Context, lang: String, whisper: Boolean = Cfg.offline(c), onProgress: (Int, String) -> Unit) {
+        val miss = missing(c, lang, whisper)
+        val span = if ("whisper" in miss) 20 else 100; val base = if ("whisper" in miss) 80 else 0
         if ("whisper" in miss) {
             val size = Cfg.whisper(c); val files = whisperFiles(size)
             files.forEachIndexed { i, f ->
@@ -54,7 +57,7 @@ object ModelStore {
         }
         if ("voice_$lang" in miss) {
             val v = voice(c, lang); val tmp = File(c.cacheDir, "voice.tar.bz2")
-            get(T + v.archive + ".tar.bz2", tmp) { p -> onProgress(80 + p / 6, "Голос: ${v.label}") }
+            get(T + v.archive + ".tar.bz2", tmp) { p -> onProgress(base + p * span / 100, "Голос: ${v.label}") }
             untar(tmp, c, lang); tmp.delete()
         }
         onProgress(100, "Готово")

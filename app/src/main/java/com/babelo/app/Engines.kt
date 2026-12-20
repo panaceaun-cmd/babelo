@@ -38,15 +38,22 @@ object Engines {
         ttsObj = RouterTts(app, piper!!, sys!!); tts = ttsObj!!
     }
 
+    private var mlkit: MlKitTranslator? = null
     @Synchronized fun init(ctx: Context) {
         val app = ctx.applicationContext
-        val size = Cfg.whisper(app); val key = "$size/${Cfg.threads(app)}"
-        if (sttKey != key) {
+        if (Cfg.offline(app)) {
+            val size = Cfg.whisper(app); val key = "$size/${Cfg.threads(app)}"
+            if (sttKey != key) {
+                sttObj?.release(); sttObj = null; sttKey = null
+                sttObj = SherpaStt(File(ModelStore.root(app), "whisper"), size, Cfg.threads(app)); sttKey = key
+            }
+            stt = sttObj!!
+            if (mlkit == null) mlkit = MlKitTranslator()
+            translator = mlkit!!
+        } else {                                              // онлайн: тяжёлые модели в память не грузим
             sttObj?.release(); sttObj = null; sttKey = null
-            sttObj = SherpaStt(File(ModelStore.root(app), "whisper"), size, Cfg.threads(app)); sttKey = key
+            stt = OnlineStt(); translator = OnlineTranslator()
         }
-        stt = sttObj!!
-        if (!::translator.isInitialized) translator = MlKitTranslator()
         initTts(app)
     }
 

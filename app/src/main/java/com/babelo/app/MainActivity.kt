@@ -259,6 +259,13 @@ class MainActivity : Activity() {
     private fun buildVt(root: LinearLayout) {
         val names = langs.keys.toList()
         val targets = names.drop(1)
+        val mc = card(root, "Режим перевода")
+        val modes = listOf("Онлайн — ничего скачивать не нужно (по умолчанию)", "Офлайн — работает без интернета (нужны модели)")
+        val modeSp2 = spinnerOf(modes, if (Cfg.offline(this)) 1 else 0); mc.addView(modeSp2)
+        mc.addView(txt(if (Cfg.offline(this)) "Офлайн: распознавание, перевод и голос работают на телефоне."
+            else "Онлайн: распознавание и перевод через интернет (Google), голос — системный. Для «Авто» точнее выбрать язык оригинала вручную.", 12.5f, th.dim, false, 6))
+        modeSp2.onPick { i -> if ((i == 1) != Cfg.offline(this)) switchMode(i == 1, modeSp2) }
+
         val l = card(root, "Video Translation — перевод видео")
         l.addView(txt("Язык оригинала", 13f, th.dim, false, 10))
         val src = spinnerOf(names, names.indexOf(p.getString("src", "Авто"))); l.addView(src)
@@ -277,7 +284,10 @@ class MainActivity : Activity() {
         }
         dst.onPick { i ->
             if (p.getString("dst", "Русский") != targets[i]) {
-                p.edit().putString("dst", targets[i]).putString("dst_code", langs[targets[i]]).apply(); fillVoices(); autoDownload()
+                p.edit().putString("dst", targets[i]).putString("dst_code", langs[targets[i]]).apply()
+                val code = langs[targets[i]]!!
+                if (Cfg.offline(this) && !p.contains("voice_$code")) ModelStore.VOICES[code]?.firstOrNull()?.let { p.edit().putString("voice_$code", it.id).apply() }
+                fillVoices(); autoDownload()
             }
         }
         wh.onPick { i ->
@@ -287,10 +297,10 @@ class MainActivity : Activity() {
                 if (order.indexOf(k) > order.indexOf(rec.whisper)) {
                     android.app.AlertDialog.Builder(this).setTitle("Модель может не потянуть")
                         .setMessage("Вы выбрали «" + Hardware.label(k) + "». " + Hardware.text(rec) + "\n\nЭта модель тяжелее рекомендованной: она может работать медленно, не успевать за речью или закрыть приложение из-за нехватки памяти. Всё равно использовать?")
-                        .setPositiveButton("Всё равно использовать") { _, _ -> p.edit().putString("whisper", k).apply(); autoDownload() }
+                        .setPositiveButton("Всё равно использовать") { _, _ -> p.edit().putString("whisper", k).apply(); autoDownload(whisper = true) }
                         .setNegativeButton("Отмена") { _, _ -> wh.setSelection(whisperLabels.values.indexOf(Cfg.whisper(this)).coerceAtLeast(0)) }
                         .setCancelable(false).show()
-                } else { p.edit().putString("whisper", k).apply(); autoDownload() }
+                } else { p.edit().putString("whisper", k).apply(); autoDownload(whisper = true) }
             }
         }
         voice.onPick { i ->
@@ -317,7 +327,7 @@ class MainActivity : Activity() {
         val hw = card(root, "Ваше устройство")
         hw.addView(txt(Hardware.text(Hardware.check(this)), 13.5f, th.fg, false, 4))
         hw.addView(btn("Подобрать модель под моё устройство", 1) {
-            val i = Hardware.apply(this); dlText = "Выбрана модель " + Hardware.label(i.whisper) + " — " + i.why; render(); autoDownload()
+            val i = Hardware.apply(this); dlText = "Выбрана модель " + Hardware.label(i.whisper) + " — " + i.why; render(); autoDownload(whisper = Cfg.offline(this))
         })
         val d = card(root, "Модели")
         statusTv = txt(dlText.ifEmpty { "Модели скачиваются автоматически сразу после выбора языка, голоса или модели." }, 13.5f, th.fg, false, 4)
@@ -348,26 +358,52 @@ class MainActivity : Activity() {
     }
     private fun setDl(t: String, pct: Int) { dlText = t; dlPct = pct; runOnUiThread { showDl() } }
 
-    /** Скачивает модель распознавания, голос и языковой пакет перевода сразу после выбора в меню. */
-    private fun autoDownload(force: Boolean = false) {
-        if (dlBusy) { dlAgain = true; return }
+    private var dlAgainW = false
+    /** Скачивает нужное сразу после выбора. whisper=true — модель, выбранную вручную (качается всегда). Онлайн-режим: только выбранные голоса Piper. */
+    private fun autoDownload(force: Boolean = false, whisper: Boolean = false) {
+        if (dlBusy) { dlAgain = true; dlAgainW = dlAgainW || whisper; return }
         dlBusy = true
         val app = applicationContext
         val t = Cfg.targetLang(app); val s = Cfg.sourceLang(app)
+        val withW = whisper || Cfg.offline(app)
         if (force) dlPct = 0
         Thread {
             try {
                 setDl("Проверяю модели…", 0)
-                ModelStore.download(app, t) { pr, lbl -> setDl("Загрузка: $pr% — $lbl", pr) }
-                setDl("Загрузка языкового пакета перевода…", 99)
-                val from = s ?: if (t == "en") "ru" else "en"
-                if (from != t) runBlocking { MlKitTranslator().prepare(from, t) }
-                dlBusy = false; setDl("Модели готовы ✓", 100)
+                ModelStore.download(app, t, withW) { pr, lbl -> setDl("Загрузка: $pr% — $lbl", pr) }
+                if (Cfg.offline(app)) {
+                    setDl("Загрузка языкового пакета перевода…", 99)
+                    val from = s ?: if (t == "en") "ru" else "en"
+                    if (from != t) runBlocking { MlKitTranslator().prepare(from, t) }
+                }
+                dlBusy = false; setDl(if (Cfg.offline(app) || whisper) "Модели готовы ✓" else "Онлайн-режим: скачивать больше ничего не нужно ✓", 100)
             } catch (e: Exception) {
                 dlBusy = false; setDl("Ошибка загрузки: ${e.message}. Проверьте интернет и нажмите «Скачать ещё раз».", 0)
             }
-            if (dlAgain) { dlAgain = false; runOnUiThread { autoDownload() } }
+            if (dlAgain) { dlAgain = false; val w = dlAgainW; dlAgainW = false; runOnUiThread { autoDownload(whisper = w) } }
         }.start()
+    }
+
+    /** Переключение «Онлайн / Офлайн». Офлайн: предлагаем скачать рекомендованную модель и всё нужное. */
+    private fun switchMode(off: Boolean, sp: Spinner) {
+        if (!off) { p.edit().putBoolean("offline", false).apply(); dlText = "Онлайн-режим: скачивать ничего не нужно."; render(); return }
+        val rec = Hardware.check(this)
+        val size = if (ModelStore.whisperReady(this)) Cfg.whisper(this) else rec.whisper
+        val mb = mapOf("tiny" to 75, "base" to 145, "small" to 370, "turbo" to 1000)[size] ?: 400
+        val t = Cfg.targetLang(this)
+        val parts = ArrayList<String>()
+        if (!ModelStore.whisperReady(this) || size != Cfg.whisper(this)) parts += "• распознавание речи «" + Hardware.label(size) + "» (≈$mb МБ)"
+        parts += "• языковые пакеты перевода (≈30 МБ на язык)"
+        ModelStore.VOICES[t]?.firstOrNull()?.let { parts += "• голос Piper «" + it.label + "» (≈60 МБ)" }
+        android.app.AlertDialog.Builder(this).setTitle("Офлайн-режим")
+            .setMessage("Офлайн-режим работает без интернета, но нужно скачать:\n" + parts.joinToString("\n") + "\n\n" + Hardware.text(rec) + "\n\nСкачать рекомендованные модели сейчас?")
+            .setPositiveButton("Скачать") { _, _ ->
+                val e = p.edit().putBoolean("offline", true).putString("whisper", size)
+                ModelStore.VOICES[t]?.firstOrNull()?.let { v -> if (!p.contains("voice_$t")) e.putString("voice_$t", v.id) }
+                e.apply(); render(); autoDownload(whisper = true)
+            }
+            .setNegativeButton("Остаться онлайн") { _, _ -> sp.setSelection(0) }
+            .setCancelable(false).show()
     }
 
     // ---------- ⚙ Настройки ----------

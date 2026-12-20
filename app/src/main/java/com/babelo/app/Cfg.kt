@@ -11,6 +11,7 @@ object Cfg {
     fun pauseSpeech(c: Context) = p(c).getBoolean("pause_speech", false)     // пауза видео, пока фраза не договорит
     fun speedHint(c: Context) = p(c).getBoolean("speed_hint", true)          // подсказка «не успевает озвучивать»
     fun speedPct(c: Context) = p(c).getInt("speed_pct", 100)          // dubbing speed, %
+    fun offline(c: Context) = p(c).getBoolean("offline", false)       // по умолчанию онлайн: ничего скачивать не нужно
     fun whisper(c: Context) = p(c).getString("whisper", "small") ?: "small"
     fun voiceId(c: Context, lang: String): String? = p(c).getString("voice_$lang", "sys")   // default: phone's own voice
     fun targetLang(c: Context) = p(c).getString("dst_code", "ru") ?: "ru"
