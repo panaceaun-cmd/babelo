@@ -76,6 +76,12 @@ class OwnPlayerActivity : Activity() {
                     else if (u.contains("/results?search_query")) pickFirst(0)
                     else if (u.contains("/watch")) checkVideo(0)
                 }
+                override fun shouldOverrideUrlLoading(v: WebView, r: android.webkit.WebResourceRequest): Boolean {
+                    val s = r.url.scheme ?: ""
+                    if (s == "http" || s == "https") return false
+                    AutoLink.info(this@OwnPlayerActivity, "окно: заблокирован переход $s:// (YouTube просит открыть своё приложение)")
+                    return true                                                                   // stay in our window, do not leave for the YouTube app
+                }
                 override fun onReceivedError(v: WebView, r: android.webkit.WebResourceRequest, e: android.webkit.WebResourceError) {
                     if (r.isForMainFrame) AutoLink.info(this@OwnPlayerActivity, "окно: ошибка ${e.errorCode} ${e.description}")
                 }
