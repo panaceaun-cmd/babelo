@@ -174,6 +174,15 @@ class MainActivity : Activity() {
         if (page != "home") bar.addView(small("◀ Назад", 5) { go("home") })
         if (page != "settings") bar.addView(small("⚙ Настройки", 3) { go("settings") })
         root.addView(bar)
+        if (page == "vt") {                                            // сразу под «Назад»: начать / остановить перевод
+            val ctl = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = lp(6) }
+            ctl.addView(small("▶ Начать перевод", 1) {
+                if (!Settings.canDrawOverlays(this@MainActivity)) Toast.makeText(this@MainActivity, "Сначала разрешите «Поверх окон» на главной странице", Toast.LENGTH_LONG).show()
+                Toggle.begin(this@MainActivity); moveTaskToBack(true)   // свернуть приложение: видео остаётся на экране
+            })
+            ctl.addView(small("■ Стоп", 4) { Toggle.stopNow(this@MainActivity) })
+            root.addView(ctl)
+        }
     }
 
     // ---------- главная: 4 направления + разрешения ----------
