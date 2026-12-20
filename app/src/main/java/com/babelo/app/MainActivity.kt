@@ -3,58 +3,105 @@ package com.babelo.app
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
-import android.speech.tts.TextToSpeech
-import android.speech.tts.Voice
-import kotlinx.coroutines.runBlocking
 import android.app.StatusBarManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import kotlinx.coroutines.runBlocking
 
-/** Settings screen. Everything is saved instantly. Also re-requests capture consent (Android 14+: one-time token). */
+/** Главный экран в стиле программы для Windows: баннер, 4 направления, разрешения 1-2-3, страница ⚙ Настройки, авто-загрузка моделей. */
 class MainActivity : Activity() {
-    private lateinit var info: TextView
+    private lateinit var p: SharedPreferences
+    private lateinit var th: Theme.Colors
+    private var page = "home"
+    private var info: TextView? = null
     private var probe: TextToSpeech? = null
     private var sysVoices: List<Voice> = emptyList()
     private var voiceIds: List<String> = emptyList()
-    private lateinit var p: SharedPreferences
+    private var voiceSp: Spinner? = null
+    private var statusTv: TextView? = null
+    private var barPb: ProgressBar? = null
+    private var dlText = ""
+    private var dlPct = 0
+    private var dlBusy = false
+    private var dlAgain = false
+    private var flowIdx = -1
+    private var firstResume = true
+
     private val langs = linkedMapOf("Авто" to null, "English" to "en", "Русский" to "ru", "Español" to "es",
         "Deutsch" to "de", "Français" to "fr", "中文" to "zh", "日本語" to "ja", "العربية" to "ar", "हिन्दी" to "hi",
-        "Português" to "pt", "Türkçe" to "tr", "Українська" to "uk")
+        "Português" to "pt", "Türkçe" to "tr", "Українська" to "uk", "Italiano" to "it", "Polski" to "pl",
+        "Nederlands" to "nl", "Čeština" to "cs", "Svenska" to "sv", "Dansk" to "da", "Suomi" to "fi",
+        "Ελληνικά" to "el", "עברית" to "he", "Magyar" to "hu", "Bahasa Indonesia" to "id", "한국어" to "ko",
+        "Română" to "ro", "Български" to "bg", "Tiếng Việt" to "vi", "ไทย" to "th", "Slovenčina" to "sk",
+        "Hrvatski" to "hr", "Català" to "ca", "Lietuvių" to "lt", "Latviešu" to "lv", "Slovenščina" to "sl",
+        "Eesti" to "et", "فارسی" to "fa", "বাংলা" to "bn", "اردو" to "ur")
     private val whisperLabels = linkedMapOf("tiny — самая быстрая, грубее" to "tiny", "base — быстрая" to "base",
         "small — точнее, но медленнее" to "small")
 
+    // ---------- оформление ----------
+    private fun dp(x: Int) = (x * resources.displayMetrics.density).toInt()
+    private fun rounded(color: Int, r: Int, stroke: Int = 0) = GradientDrawable().apply {
+        setColor(color); cornerRadius = dp(r).toFloat(); if (stroke != 0) setStroke(dp(1), stroke)
+    }
+    private fun lp(top: Int = 0) = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(top) }
+    private fun txt(t: String, size: Float = 14f, color: Int = th.fg, bold: Boolean = false, top: Int = 8) = TextView(this).apply {
+        text = t; textSize = size; setTextColor(color); if (bold) typeface = Typeface.DEFAULT_BOLD; layoutParams = lp(top)
+    }
+    private fun card(parent: LinearLayout, title: String?): LinearLayout {
+        val l = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(12), dp(14), dp(14))
+            background = rounded(th.panel, 16, th.field); layoutParams = lp(12)
+        }
+        if (title != null) l.addView(txt(title, 17f, th.accent, true, 0))
+        parent.addView(l); return l
+    }
+    private var btnN = 0
+    private fun btn(t: String, style: Int = -1, a: () -> Unit) = Button(this).apply {
+        text = t; setOnClickListener { a() }
+        Pill.style(this, if (style >= 0) style else btnN++ % 5)
+        layoutParams = lp(10)
+    }
+    private fun themedAdapter(items: List<String>) = object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
+        init { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        override fun getView(pos: Int, cv: View?, parent: ViewGroup): View = (super.getView(pos, cv, parent) as TextView).also {
+            it.setTextColor(th.fg); it.setPadding(dp(12), dp(10), dp(12), dp(10)) }
+        override fun getDropDownView(pos: Int, cv: View?, parent: ViewGroup): View = (super.getDropDownView(pos, cv, parent) as TextView).also {
+            it.setTextColor(th.fg); it.setBackgroundColor(th.panel); it.setPadding(dp(14), dp(12), dp(14), dp(12)) }
+    }
+    private fun spinnerOf(items: List<String>, sel: Int) = Spinner(this).apply {
+        adapter = themedAdapter(items); background = rounded(th.field, 10); layoutParams = lp(4)
+        setSelection(sel.coerceAtLeast(0))
+    }
     private fun Spinner.onPick(f: (Int) -> Unit) {
         onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(a: AdapterView<*>?, v: View?, pos: Int, id: Long) = f(pos)
             override fun onNothingSelected(a: AdapterView<*>?) {}
         }
     }
-    private fun spinnerOf(items: List<String>, sel: Int) = Spinner(this).apply {
-        adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, items); setSelection(sel.coerceAtLeast(0))
-    }
-    private fun tv(t: String) = TextView(this).apply { text = t; setPadding(0, 24, 0, 0) }
-    private var btnN = 0
-    private fun btn(t: String, a: () -> Unit) = Button(this).apply {
-        text = t; setOnClickListener { a() }
-        Pill.style(this, if (t.startsWith("Полное закрытие")) Pill.NAVY else btnN++ % 5)
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            .apply { topMargin = (10 * resources.displayMetrics.density).toInt() }
-    }
-    private fun slider(label: String, min: Int, max: Int, key: String, def: Int, fmt: (Int) -> String): LinearLayout {
+    private fun slider(parent: LinearLayout, label: String, min: Int, max: Int, key: String, def: Int, fmt: (Int) -> String) {
         val cur = p.getInt(key, def)
-        val t = TextView(this).apply { text = label + ": " + fmt(cur); setPadding(0, 24, 0, 0) }
+        val t = txt(label + ": " + fmt(cur), 14f, th.fg, false, 12)
         val sb = SeekBar(this).apply {
             this.max = max - min; progress = cur - min
+            progressTintList = ColorStateList.valueOf(th.accent); thumbTintList = ColorStateList.valueOf(th.accent)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar?, v: Int, u: Boolean) {
                     val x = v + min; t.text = label + ": " + fmt(x); p.edit().putInt(key, x).apply()
@@ -63,9 +110,16 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(s: SeekBar?) {}
             })
         }
-        return LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(t); addView(sb) }
+        parent.addView(t); parent.addView(sb)
+    }
+    private fun sw(parent: LinearLayout, text: String, key: String, def: Boolean, extra: ((Boolean) -> Unit)? = null) {
+        parent.addView(Switch(this).apply {
+            this.text = text; setTextColor(th.fg); isChecked = p.getBoolean(key, def); layoutParams = lp(10)
+            setOnCheckedChangeListener { _, c -> p.edit().putBoolean(key, c).apply(); extra?.invoke(c) }
+        })
     }
 
+    // ---------- каркас ----------
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         if (intent.getBooleanExtra("consent", false)) { askConsent(); return }
@@ -74,182 +128,305 @@ class MainActivity : Activity() {
         p.edit().putBoolean("closed", false).apply()                    // opening Super Translation Panacea wakes everything up again
         GestureService.instance?.refresh()
         if (p.getBoolean("bubble", false)) FloatingButton.show(this)
-        val names = langs.keys.toList()
-        val targets = names.drop(1).filter { langs[it] in ModelStore.VOICES }
-
-        val src = spinnerOf(names, names.indexOf(p.getString("src", "Авто")))
-        val dst = spinnerOf(targets, targets.indexOf(p.getString("dst", "Русский")))
-        val wh = spinnerOf(whisperLabels.keys.toList(), whisperLabels.values.indexOf(Cfg.whisper(this)))
-        val voice = spinnerOf(listOf("—"), 0)
-        var voiceLang = ""
-        fun fillVoices() {
-            val code = langs[dst.selectedItem as String] ?: "ru"
-            voiceLang = code
-            val labels = ArrayList<String>(); val ids = ArrayList<String>()
-            labels += "Системный голос телефона (по умолчанию, надёжнее)"; ids += "sys"
-            sysVoices.filter { it.locale.language == code }.forEach { labels += "Системный: " + it.name; ids += "sys:" + it.name }
-            (ModelStore.VOICES[code] ?: emptyList()).forEach { labels += "Piper (экспериментально): " + it.label; ids += it.id }
-            voiceIds = ids
-            voice.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
-            voice.setSelection(ids.indexOf(Cfg.voiceId(this, code) ?: ids[0]).coerceAtLeast(0))
-        }
-        src.onPick { i -> p.edit().putString("src", names[i]).also { e -> langs[names[i]]?.let { e.putString("src_code", it) } ?: e.remove("src_code") }.apply() }
-        dst.onPick { i ->
-            p.edit().putString("dst", targets[i]).putString("dst_code", langs[targets[i]]).apply(); fillVoices()
-        }
-        wh.onPick { i -> p.edit().putString("whisper", whisperLabels.values.toList()[i]).apply() }
-        voice.onPick { i -> voiceIds.getOrNull(i)?.let { p.edit().putString("voice_$voiceLang", it).apply() } }
-
-        val dubSp = spinnerOf(listOf("Медиа (оригинал слышно вместе с переводом)", "Будильник (оригинал полностью заглушается) — рекомендую",
-            "Связь (оригинал заглушается)"), Cfg.dubChannel(this))
-        dubSp.onPick { i -> p.edit().putInt("dub_ch", i).apply() }
-        val modeKeys = listOf("continuous", "interrupted")
-        val modeSp = spinnerOf(listOf("Непрерывный: сначала подгрузка, потом только перевод",
-            "Прерывистый: оригинал, потом тот же отрывок с переводом"), modeKeys.indexOf(Cfg.mode(this)))
-        modeSp.onPick { i -> p.edit().putString("mode", modeKeys[i]).apply() }
-        val subKeys = listOf("off", "translated", "original", "both")
-        val subSp = spinnerOf(listOf("Не показывать субтитры", "Переведённые субтитры", "Субтитры на языке оригинала",
-            "Перевод и оригинал вместе"), subKeys.indexOf(Cfg.subs(this)))
-        subSp.onPick { i -> p.edit().putString("subs", subKeys[i]).apply() }
-        val status = TextView(this)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(48, 96, 48, 48)
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
-                addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.babelo_banner); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER },
-                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                addView(TextView(this@MainActivity).apply {                    // ✕ top right: minimise the app
-                    text = "✕"; textSize = 28f; setPadding(32, 8, 8, 8)
-                    setOnClickListener { moveTaskToBack(true) }
-                })
-            })
-            this@MainActivity.info = TextView(this@MainActivity).also { addView(it) }
-            addView(btn("Полное закрытие программы") { FullClose.run(this@MainActivity); finishAndRemoveTask() })
-            val upd = TextView(this@MainActivity)
-            addView(btn("Обновить приложение (сборка ${Updater.current(this@MainActivity)})") { Updater.run(this@MainActivity) { t -> upd.text = t } })
-            addView(upd)
-            addView(tv("Язык оригинала")); addView(src)
-            addView(tv("Перевод на")); addView(dst)
-            addView(tv("Голос озвучки")); addView(voice)
-            addView(tv("Распознавание речи (модель)")); addView(wh)
-            addView(tv("Звук озвучки (если тишина — попробуйте другой)")); addView(dubSp)
-            addView(tv("Режим перевода")); addView(modeSp)
-            addView(tv("Субтитры")); addView(subSp)
-            addView(slider("Прерывистый: пауза между фразой и переводом", 0, 10, "pause_s", 2) { "$it с" })
-            addView(slider("Прерывистый: сколько раз повторить (оригинал и перевод)", 1, 10, "repeats", 1) { "$it" })
-            addView(slider("Непрерывный: длина отрезка подгрузки вперёд (1–180)", 1, 180, "sync_sec", 60) { "$it с" })
-            addView(slider("Потоки распознавания (больше — быстрее, но жарче и тяжелее)", 2, 8, "threads", 4) { "$it" })
-            addView(slider("Слушать фразу не дольше", 2, 15, "phrase_sec", 5) { "$it с" })
-            addView(slider("Размер шрифта субтитров", 12, 48, "sub_size", 20) { "$it" })
-            addView(slider("Пауза, после которой фраза считается законченной", 200, 1000, "pause_ms", 400) { "$it мс" })
-            addView(slider("Скорость озвучки", 70, 150, "speed_pct", 100) { "$it %" })
-            addView(slider("Громкость перевода", 10, 200, "dub_vol", 100) { "$it %" })
-
-            addView(tv("— Запуск перевода —"))
-            addView(btn("Добавить плитку «Super Translation Panacea» в быстрые настройки (без задержки касаний)") {
-                if (Build.VERSION.SDK_INT >= 33) {
-                    runCatching {
-                        getSystemService(StatusBarManager::class.java).requestAddTileService(
-                            ComponentName(this@MainActivity, BabeloTile::class.java), "Super Translation Panacea",
-                            Icon.createWithResource(this@MainActivity, R.drawable.ic_tile), mainExecutor) { _ -> }
-                    }
-                } else Toast.makeText(this@MainActivity, "Потяните шторку вниз → ✎ → перетащите плитку Super Translation Panacea", Toast.LENGTH_LONG).show()
-            })
-            addView(Switch(this@MainActivity).apply {
-                text = "Проверять обновления при открытии приложения"
-                isChecked = p.getBoolean("auto_update", true)
-                setOnCheckedChangeListener { _, c -> p.edit().putBoolean("auto_update", c).apply() }
-            })
-            addView(Switch(this@MainActivity).apply {
-                text = "Видео ждёт, пока фраза договорит (если голос не успевает, фраза не обрывается)"
-                isChecked = p.getBoolean("pause_speech", false)
-                setOnCheckedChangeListener { _, c -> p.edit().putBoolean("pause_speech", c).apply() }
-            })
-            addView(Switch(this@MainActivity).apply {
-                text = "Оставлять звуки видео (музыку, шум), когда никто не говорит (нужен звук озвучки «будильник» или «связь»)"
-                isChecked = p.getBoolean("atmosphere", true)
-                setOnCheckedChangeListener { _, c -> p.edit().putBoolean("atmosphere", c).apply() }
-            })
-            addView(Switch(this@MainActivity).apply {
-                text = "Жест: 3 пальца прижать и держать 0,6 с (включается только пока играет звук; по умолчанию выключен)"
-                isChecked = p.getBoolean("gesture", false)
-                setOnCheckedChangeListener { _, c -> p.edit().putBoolean("gesture", c).apply() }
-            })
-            addView(slider("Жест: время на постановку трёх пальцев", 40, 200, "gwin", 80) { "$it мс" })
-            addView(Switch(this@MainActivity).apply {
-                text = "Показывать кнопку 🌐 на экране (запасной способ, по умолчанию выключена)"
-                isChecked = p.getBoolean("bubble", false)
-                setOnCheckedChangeListener { _, c ->
-                    p.edit().putBoolean("bubble", c).apply()
-                    if (c) FloatingButton.show(this@MainActivity) else FloatingButton.hide(this@MainActivity)
-                }
-            })
-
-            addView(Switch(this@MainActivity).apply {
-                text = "Ставить видео на паузу на время перевода (для радио и прямых эфиров выключите)"
-                isChecked = Cfg.pauseVideo(this@MainActivity)
-                setOnCheckedChangeListener { _, c -> p.edit().putBoolean("pause_video", c).apply() }
-            })
-            addView(Switch(this@MainActivity).apply {
-                text = "Не переспрашивать разрешение на захват звука (в шторке остаётся тихое уведомление «Super Translation Panacea готов»)"
-                isChecked = Cfg.keepReady(this@MainActivity)
-                setOnCheckedChangeListener { _, c -> p.edit().putBoolean("keep_ready", c).apply() }
-            })
-            addView(tv("— Настройка (один раз) —"))
-            addView(btn("1. Поверх других окон") { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)) })
-            addView(btn("2. Специальные возможности (жест)") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
-            addView(btn("3. Доступ к уведомлениям (управление плеером)") { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) })
-            addView(btn("0. Скачать модели (Wi‑Fi, один раз; после смены голоса или модели нажать снова)") {
-                val t = langs[dst.selectedItem as String] ?: "ru"
-                Thread {
-                    try {
-                        ModelStore.download(this@MainActivity, t) { pr, lbl -> runOnUiThread { status.text = "Загрузка: $pr% — $lbl" } }
-                        runOnUiThread { status.text = "Загрузка языкового пакета перевода…" }
-                        runBlocking { MlKitTranslator().prepare(Cfg.sourceLang(this@MainActivity) ?: "en", t) }
-                        runOnUiThread { status.text = "Модели готовы ✓" }
-                    } catch (e: Exception) { runOnUiThread { status.text = "Ошибка загрузки: ${e.message}. Нажмите ещё раз." } }
-                }.start()
-            })
-            addView(status)
-            addView(btn("Проверить голос (произнести тестовую фразу)") {
-                val t = langs[dst.selectedItem as String] ?: "ru"
-                status.text = "Проверка голоса…"
-                Thread {
-                    val msg = try { runBlocking { VoiceTest.run(applicationContext, t) } }
-                              catch (e: Throwable) { "Ошибка: ${e.javaClass.simpleName}: ${e.message}" }
-                    runOnUiThread { status.text = msg }
-                }.start()
-            })
-            addView(btn("4. Разрешить захват звука и показать кнопку") {
-                if (p.getBoolean("bubble", false)) FloatingButton.show(this@MainActivity)
-                askConsent()
-            })
-        }
-        setContentView(ScrollView(this).apply { addView(root, ViewGroup.LayoutParams(-1, -2)) })
-        fillVoices()
+        render()
         probe = TextToSpeech(this) { st ->
             if (st == TextToSpeech.SUCCESS) {
                 sysVoices = runCatching { probe?.voices?.filter { !it.features.contains("notInstalled") }?.sortedBy { it.name } }.getOrNull() ?: emptyList()
                 runOnUiThread { fillVoices() }
             }
         }
+        if (ModelStore.missing(this, Cfg.targetLang(this)).isNotEmpty()) autoDownload()      // первый запуск: модели сразу
+    }
+
+    private fun go(pg: String) { page = pg; render() }
+
+    private fun render() {
+        th = Theme.colors(this)
+        window.statusBarColor = th.bg; window.navigationBarColor = th.bg
+        info = null; voiceSp = null; statusTv = null; barPb = null; btnN = 0
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(44), dp(14), dp(28)) }
+        header(root)
+        when (page) { "vt" -> buildVt(root); "settings" -> buildSettings(root); else -> buildHome(root) }
+        setContentView(ScrollView(this).apply { setBackgroundColor(th.bg); addView(root, ViewGroup.LayoutParams(-1, -2)) })
+        if (page == "vt") fillVoices()
+        showDl()
+    }
+
+    private fun header(root: LinearLayout) {
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.babelo_banner); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(TextView(this@MainActivity).apply {                    // ✕ top right: minimise the app
+                text = "✕"; textSize = 28f; setTextColor(th.fg); setPadding(dp(14), dp(4), dp(4), dp(4))
+                setOnClickListener { moveTaskToBack(true) }
+            })
+        })
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = lp(6) }
+        fun small(t: String, style: Int, a: () -> Unit) = Button(this).apply {
+            text = t; Pill.style(this, style); minHeight = dp(42); textSize = 14f; setOnClickListener { a() }
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) }
+        }
+        if (page != "home") bar.addView(small("◀ Назад", 5) { go("home") })
+        if (page != "settings") bar.addView(small("⚙ Настройки", 3) { go("settings") })
+        root.addView(bar)
+    }
+
+    // ---------- главная: 4 направления + разрешения ----------
+    private fun granted(i: Int) = when (i) {
+        0 -> Settings.canDrawOverlays(this)
+        1 -> Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)?.contains(packageName) == true
+        else -> Settings.Secure.getString(contentResolver, "enabled_notification_listeners")?.contains(packageName) == true
+    }
+    private fun openPerm(i: Int) = startActivity(when (i) {
+        0 -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+        1 -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        else -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+    })
+    private fun flowNext() {
+        while (++flowIdx < 3) if (!granted(flowIdx)) { openPerm(flowIdx); return }
+        flowIdx = -1
+        Toast.makeText(this, "Все три разрешения выданы ✓", Toast.LENGTH_LONG).show()
+        if (page == "home") render()
+    }
+
+    private fun buildHome(root: LinearLayout) {
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = lp(8) }
+        fun cell(res: Int, name: String, soon: Boolean, a: () -> Unit) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = rounded(th.panel, 14, th.accent)
+            setPadding(dp(4), dp(4), dp(4), dp(6))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) }
+            addView(ImageView(this@MainActivity).apply { setImageResource(res); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER })
+            addView(TextView(this@MainActivity).apply {
+                text = if (soon) "$name · СКОРО" else name; textSize = 12.5f; gravity = Gravity.CENTER
+                setTextColor(if (soon) th.dim else th.fg); typeface = Typeface.DEFAULT_BOLD; setPadding(0, dp(4), 0, 0)
+            })
+            setOnClickListener { a() }
+        }
+        val soon = { Toast.makeText(this, "Это направление появится в следующих версиях", Toast.LENGTH_SHORT).show() }
+        grid.addView(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL
+            addView(cell(R.drawable.card_tt, "Talking translator", true, soon))
+            addView(cell(R.drawable.card_vt, "Video Translation", false) { go("vt") }) })
+        grid.addView(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL
+            addView(cell(R.drawable.card_sv, "Subtitle Voice", true, soon))
+            addView(cell(R.drawable.card_st, "ScreenTranslator", true, soon)) })
+        root.addView(grid)
+
+        val c = card(root, "Разрешения (один раз)")
+        val names = listOf("1. Поверх других окон", "2. Специальные возможности (жест)", "3. Доступ к уведомлениям (плеер)")
+        for (i in 0..2) {
+            val ok = granted(i)
+            c.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; layoutParams = lp(8)
+                addView(TextView(this@MainActivity).apply {
+                    text = (if (ok) "✓ " else "✗ ") + names[i]; textSize = 14.5f
+                    setTextColor(if (ok) Color.parseColor("#3fcf6a") else th.warn)
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(Button(this@MainActivity).apply {
+                    text = if (ok) "Изменить" else "Выдать"; Pill.style(this, if (ok) 5 else 2); minHeight = dp(40); textSize = 13f
+                    setOnClickListener { openPerm(i) }
+                })
+            })
+        }
+        c.addView(btn("Выдать все по порядку", 1) { flowIdx = -1; flowNext() })
+        c.addView(btn("4. Разрешить захват звука", 0) { askConsent() })
+        c.addView(txt("Аудио и уведомления система спросит при первом запуске. Захват звука — один раз после запуска.", 12.5f, th.dim))
+
+        val s = card(root, "Состояние")
+        info = txt("", 12.5f, th.dim, false, 6); s.addView(info); refreshInfo()
+        val upd = txt("", 13f, th.warn)
+        root.addView(btn("Обновить приложение (сборка ${Updater.current(this)})", 1) { Updater.run(this) { t -> upd.text = t } })
+        root.addView(upd)
+        root.addView(btn("Полное закрытие программы", Pill.NAVY) { FullClose.run(this); finishAndRemoveTask() })
+    }
+
+    // ---------- Video Translation: языки, голос, модель (скачиваются сразу после выбора) ----------
+    private fun fillVoices() {
+        val sp = voiceSp ?: return
+        val code = Cfg.targetLang(this)
+        val labels = ArrayList<String>(); val ids = ArrayList<String>()
+        labels += "Системный голос телефона (по умолчанию, надёжнее)"; ids += "sys"
+        sysVoices.filter { it.locale.language == code }.forEach { labels += "Системный: " + it.name; ids += "sys:" + it.name }
+        (ModelStore.VOICES[code] ?: emptyList()).forEach { labels += "Piper (нейросеть, скачается сразу): " + it.label; ids += it.id }
+        voiceIds = ids
+        sp.adapter = themedAdapter(labels)
+        sp.setSelection(ids.indexOf(Cfg.voiceId(this, code) ?: ids[0]).coerceAtLeast(0))
+    }
+
+    private fun buildVt(root: LinearLayout) {
+        val names = langs.keys.toList()
+        val targets = names.drop(1)
+        val l = card(root, "Video Translation — перевод видео")
+        l.addView(txt("Язык оригинала", 13f, th.dim, false, 10))
+        val src = spinnerOf(names, names.indexOf(p.getString("src", "Авто"))); l.addView(src)
+        l.addView(txt("Перевод на", 13f, th.dim, false, 10))
+        val dst = spinnerOf(targets, targets.indexOf(p.getString("dst", "Русский"))); l.addView(dst)
+        l.addView(txt("Голос озвучки", 13f, th.dim, false, 10))
+        val voice = spinnerOf(listOf("—"), 0); voiceSp = voice; l.addView(voice)
+        l.addView(txt("Распознавание речи (модель)", 13f, th.dim, false, 10))
+        val wh = spinnerOf(whisperLabels.keys.toList(), whisperLabels.values.indexOf(Cfg.whisper(this))); l.addView(wh)
+
+        src.onPick { i ->
+            if (p.getString("src", "Авто") != names[i]) {
+                p.edit().putString("src", names[i]).also { e -> langs[names[i]]?.let { e.putString("src_code", it) } ?: e.remove("src_code") }.apply()
+                autoDownload()
+            }
+        }
+        dst.onPick { i ->
+            if (p.getString("dst", "Русский") != targets[i]) {
+                p.edit().putString("dst", targets[i]).putString("dst_code", langs[targets[i]]).apply(); fillVoices(); autoDownload()
+            }
+        }
+        wh.onPick { i ->
+            val k = whisperLabels.values.toList()[i]
+            if (Cfg.whisper(this) != k) { p.edit().putString("whisper", k).apply(); autoDownload() }
+        }
+        voice.onPick { i ->
+            val code = Cfg.targetLang(this); val id = voiceIds.getOrNull(i) ?: return@onPick
+            if (Cfg.voiceId(this, code) != id) { p.edit().putString("voice_$code", id).apply(); autoDownload() }
+        }
+
+        val m = card(root, "Режим и звук")
+        val dubSp = spinnerOf(listOf("Медиа (оригинал слышно вместе с переводом)", "Будильник (оригинал полностью заглушается)",
+            "Связь (оригинал заглушается)"), Cfg.dubChannel(this))
+        dubSp.onPick { i -> p.edit().putInt("dub_ch", i).apply() }
+        m.addView(txt("Звук озвучки (если тишина — попробуйте другой)", 13f, th.dim, false, 4)); m.addView(dubSp)
+        val modeKeys = listOf("continuous", "interrupted")
+        val modeSp = spinnerOf(listOf("Непрерывный: сначала подгрузка, потом только перевод",
+            "Прерывистый: оригинал, потом тот же отрывок с переводом"), modeKeys.indexOf(Cfg.mode(this)))
+        modeSp.onPick { i -> p.edit().putString("mode", modeKeys[i]).apply() }
+        m.addView(txt("Режим перевода", 13f, th.dim, false, 10)); m.addView(modeSp)
+        val subKeys = listOf("off", "translated", "original", "both")
+        val subSp = spinnerOf(listOf("Не показывать субтитры", "Переведённые субтитры", "Субтитры на языке оригинала",
+            "Перевод и оригинал вместе"), subKeys.indexOf(Cfg.subs(this)))
+        subSp.onPick { i -> p.edit().putString("subs", subKeys[i]).apply() }
+        m.addView(txt("Субтитры", 13f, th.dim, false, 10)); m.addView(subSp)
+
+        val d = card(root, "Модели")
+        statusTv = txt(dlText.ifEmpty { "Модели скачиваются автоматически сразу после выбора языка, голоса или модели." }, 13.5f, th.fg, false, 4)
+        d.addView(statusTv)
+        barPb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100; progressTintList = ColorStateList.valueOf(th.accent); layoutParams = lp(6)
+        }
+        d.addView(barPb)
+        d.addView(btn("Скачать / проверить модели ещё раз", 1) { autoDownload(true) })
+        d.addView(btn("Проверить голос (произнести тестовую фразу)", 2) {
+            val t = Cfg.targetLang(this)
+            dlText = "Проверка голоса…"; showDl()
+            Thread {
+                val msg = try { runBlocking { VoiceTest.run(applicationContext, t) } }
+                          catch (e: Throwable) { "Ошибка: ${e.javaClass.simpleName}: ${e.message}" }
+                dlText = msg; runOnUiThread { showDl() }
+            }.start()
+        })
+        d.addView(btn("4. Разрешить захват звука и показать кнопку", 0) {
+            if (p.getBoolean("bubble", false)) FloatingButton.show(this)
+            askConsent()
+        })
+    }
+
+    private fun showDl() {
+        statusTv?.let { if (dlText.isNotEmpty()) it.text = dlText }
+        barPb?.let { b -> b.visibility = if (dlPct in 0..99 && dlBusy) View.VISIBLE else View.GONE; b.progress = dlPct }
+    }
+    private fun setDl(t: String, pct: Int) { dlText = t; dlPct = pct; runOnUiThread { showDl() } }
+
+    /** Скачивает модель распознавания, голос и языковой пакет перевода сразу после выбора в меню. */
+    private fun autoDownload(force: Boolean = false) {
+        if (dlBusy) { dlAgain = true; return }
+        dlBusy = true
+        val app = applicationContext
+        val t = Cfg.targetLang(app); val s = Cfg.sourceLang(app)
+        if (force) dlPct = 0
+        Thread {
+            try {
+                setDl("Проверяю модели…", 0)
+                ModelStore.download(app, t) { pr, lbl -> setDl("Загрузка: $pr% — $lbl", pr) }
+                setDl("Загрузка языкового пакета перевода…", 99)
+                val from = s ?: if (t == "en") "ru" else "en"
+                if (from != t) runBlocking { MlKitTranslator().prepare(from, t) }
+                dlBusy = false; setDl("Модели готовы ✓", 100)
+            } catch (e: Exception) {
+                dlBusy = false; setDl("Ошибка загрузки: ${e.message}. Проверьте интернет и нажмите «Скачать ещё раз».", 0)
+            }
+            if (dlAgain) { dlAgain = false; runOnUiThread { autoDownload() } }
+        }.start()
+    }
+
+    // ---------- ⚙ Настройки ----------
+    private fun buildSettings(root: LinearLayout) {
+        val a = card(root, "Оформление")
+        val keys = Theme.keys
+        val ts = spinnerOf(keys.map { Theme.name(it) }, keys.indexOf(p.getString("theme", "ocean")))
+        a.addView(txt("Цветовой стиль", 13f, th.dim, false, 8)); a.addView(ts)
+        ts.onPick { i -> if (p.getString("theme", "ocean") != keys[i]) { p.edit().putString("theme", keys[i]).apply(); render() } }
+        sw(a, "Тёмный режим", "dark", true) { render() }
+        a.addView(btn("Сбросить оформление по умолчанию", 4) { p.edit().putString("theme", "ocean").putBoolean("dark", true).apply(); render() })
+
+        val t = card(root, "Параметры перевода")
+        slider(t, "Прерывистый: пауза между фразой и переводом", 0, 10, "pause_s", 2) { "$it с" }
+        slider(t, "Прерывистый: сколько раз повторить (оригинал и перевод)", 1, 10, "repeats", 1) { "$it" }
+        slider(t, "Непрерывный: длина отрезка подгрузки вперёд (1–180)", 1, 180, "sync_sec", 60) { "$it с" }
+        slider(t, "Потоки распознавания (больше — быстрее, но жарче)", 2, 8, "threads", 4) { "$it" }
+        slider(t, "Слушать фразу не дольше", 2, 15, "phrase_sec", 5) { "$it с" }
+        slider(t, "Пауза, после которой фраза считается законченной", 200, 1000, "pause_ms", 400) { "$it мс" }
+        slider(t, "Размер шрифта субтитров", 12, 48, "sub_size", 20) { "$it" }
+        slider(t, "Скорость озвучки", 70, 150, "speed_pct", 100) { "$it %" }
+        slider(t, "Громкость перевода", 10, 200, "dub_vol", 100) { "$it %" }
+        sw(t, "Видео ждёт, пока фраза договорит (если голос не успевает, фраза не обрывается)", "pause_speech", false)
+        sw(t, "Оставлять звуки видео (музыку, шум), когда никто не говорит (нужен звук «будильник» или «связь»)", "atmosphere", true)
+        sw(t, "Ставить видео на паузу на время перевода (для радио и прямых эфиров выключите)", "pause_video", true)
+        sw(t, "Не переспрашивать разрешение на захват звука (в шторке остаётся тихое уведомление)", "keep_ready", true)
+
+        val g = card(root, "Запуск перевода")
+        g.addView(btn("Добавить плитку «Super Translation Panacea» в быстрые настройки") {
+            if (Build.VERSION.SDK_INT >= 33) {
+                runCatching {
+                    getSystemService(StatusBarManager::class.java).requestAddTileService(
+                        ComponentName(this, BabeloTile::class.java), "Super Translation Panacea",
+                        Icon.createWithResource(this, R.drawable.ic_tile), mainExecutor) { _ -> }
+                }
+            } else Toast.makeText(this, "Потяните шторку вниз → ✎ → перетащите плитку Super Translation Panacea", Toast.LENGTH_LONG).show()
+        })
+        sw(g, "Жест: 3 пальца прижать и держать 0,6 с (только пока играет звук)", "gesture", false)
+        slider(g, "Жест: время на постановку трёх пальцев", 40, 200, "gwin", 80) { "$it мс" }
+        sw(g, "Показывать кнопку 🌐 на экране (запасной способ)", "bubble", false) { c ->
+            if (c) FloatingButton.show(this) else FloatingButton.hide(this)
+        }
+
+        val u = card(root, "Обновление")
+        sw(u, "Проверять обновления при открытии приложения", "auto_update", true)
+        val upd = txt("", 13f, th.warn)
+        u.addView(btn("Обновить приложение (сборка ${Updater.current(this)})", 1) { Updater.run(this) { s -> upd.text = s } })
+        u.addView(upd)
+
+        val d = card(root, "Диагностика")
+        info = txt("", 12.5f, th.dim, false, 6); d.addView(info); refreshInfo()
+        root.addView(btn("Полное закрытие программы", Pill.NAVY) { FullClose.run(this); finishAndRemoveTask() })
     }
 
     override fun onDestroy() { probe?.shutdown(); super.onDestroy() }
 
+    @Deprecated("back")
+    override fun onBackPressed() { if (page != "home") go("home") else super.onBackPressed() }
+
     private var updChecked = false
     override fun onResume() {
-        super.onResume(); refreshInfo()
+        super.onResume()
+        if (!::p.isInitialized) return
+        if (flowIdx >= 0) flowNext()
+        else if (!firstResume && page == "home") render()          // обновить галочки разрешений после возврата из настроек
+        firstResume = false
+        refreshInfo()
         if (!updChecked && p.getBoolean("auto_update", true)) { updChecked = true; Updater.autoCheck(this) }   // один раз за запуск
     }
 
     private fun refreshInfo() {
-        if (!::info.isInitialized) return
-        val on = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-            ?.contains(packageName) == true
-        val nl = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")?.contains(packageName) == true
-        info.text = "Служба Super Translation Panacea: " + (if (on) "включена" else "ВЫКЛЮЧЕНА — нужна только для жеста") +
+        val v = info ?: return
+        val on = granted(1); val nl = granted(2)
+        v.text = "Служба Super Translation Panacea: " + (if (on) "включена" else "ВЫКЛЮЧЕНА — нужна только для жеста") +
             "\nДоступ к уведомлениям: " + (if (nl) "включён" else "ВЫКЛЮЧЕН — без него нет синхронного перевода, паузы и перемотки") +
+            "\nПоверх других окон: " + (if (granted(0)) "разрешено" else "НЕ РАЗРЕШЕНО") +
             "\nЖест: " + p.getString("gesture_status", "—") +
             "\nОзвучка: " + p.getString("dub_info", "ещё не звучала") +
             "\nСчётчики: " + p.getString("stats", "—") +
@@ -287,6 +464,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(rq: Int, rc: Int, d: Intent?) {
         if (rc == RESULT_OK) {
             TranslateService.projectionCode = rc; TranslateService.projectionData = d
+            Toast.makeText(this, "Захват звука разрешён ✓", Toast.LENGTH_SHORT).show()
             if (intent.getBooleanExtra("consent", false))
                 startForegroundService(Intent(this, TranslateService::class.java).setAction(TranslateService.ACTION_START))
         }
