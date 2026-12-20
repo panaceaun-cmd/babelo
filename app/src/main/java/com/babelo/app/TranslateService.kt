@@ -155,7 +155,7 @@ class TranslateService : Service() {
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
             .addMatchingUsage(AudioAttributes.USAGE_GAME)
             .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-            .excludeUid(android.os.Process.myUid()).build()
+            .apply { if (!OwnPlayerActivity.isActive()) excludeUid(android.os.Process.myUid()) }.build()   // own video window: its sound must be captured
         val capFmt = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setSampleRate(CAP).setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build()
         val rec = AudioRecord.Builder().setAudioFormat(capFmt).setAudioPlaybackCaptureConfig(cfg)
@@ -380,7 +380,7 @@ class TranslateService : Service() {
     private fun startSync() {
         val p = playerRef
         if (p == null || !seekableRef || MediaBridge.position(p) == null) {
-            SubtitleOverlay.show(this, "Синхронный перевод: нужен доступ к уведомлениям и плеер с перемоткой (YouTube подходит, радио и прямые эфиры — нет)", 7000, true)
+            SubtitleOverlay.show(this, "Синхронный перевод: нужен доступ к уведомлениям и плеер с перемоткой (YouTube подходит). Откройте видео в окне программы: Поделиться → Super Translation Panacea", 7000, true)
             return
         }
         syncOn = true

@@ -21,7 +21,7 @@ class MediaBridge : NotificationListenerService() {
         }.getOrNull()
 
         /** Any active player (playing first, else the most recent one). Null without Notification access. */
-        fun session(ctx: Context): MediaController? = runCatching {
+        fun session(ctx: Context): MediaController? = OwnPlayerActivity.controller(ctx) ?: runCatching {
             val l = ctx.getSystemService(MediaSessionManager::class.java)
                 .getActiveSessions(ComponentName(ctx, MediaBridge::class.java))
             l.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: l.firstOrNull()

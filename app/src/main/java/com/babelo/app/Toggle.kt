@@ -35,7 +35,13 @@ object Toggle {
     }
 
     /** Start Video Translation (called from the launcher card). */
-    fun begin(c: Context) = start(c.applicationContext)
+    /** Continuous mode needs a player we can pause / seek: if there is none, the video opens in our own window (like the built-in browser on Windows). */
+    fun needsOwnPlayer(ctx: Context) = Cfg.mode(ctx) == "continuous" && !MediaBridge.canSeek(MediaBridge.session(ctx))
+    fun begin(c: Context, direct: Boolean = false) {
+        val ctx = c.applicationContext
+        if (!direct && needsOwnPlayer(ctx)) { OwnPlayerActivity.open(ctx); return }
+        start(ctx)
+    }
 
     private fun start(c: Context) {
         val i = Intent(c, TranslateService::class.java).setAction(TranslateService.ACTION_START)
