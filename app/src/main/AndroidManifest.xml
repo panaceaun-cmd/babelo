@@ -16,6 +16,12 @@
       <intent-filter><action android:name="android.intent.action.MAIN"/>
       <category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>
+    <activity android:name=".sv.SvActivity" android:exported="false" android:label="Subtitle Voice"
+      android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar"/>
+    <activity android:name=".sv.ReaderActivity" android:exported="false" android:label="Subtitle Voice"
+      android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar"/>
+    <service android:name=".sv.SubtitleService" android:exported="false" android:foregroundServiceType="mediaProjection"/>
+    <service android:name=".sv.OverlayOcrService" android:exported="false" android:foregroundServiceType="mediaProjection"/>
     <provider android:name="androidx.core.content.FileProvider" android:authorities="com.babelo.app.updates"
       android:exported="false" android:grantUriPermissions="true">
       <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/>

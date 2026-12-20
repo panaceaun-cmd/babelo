@@ -129,6 +129,8 @@ class MainActivity : Activity() {
         p.edit().putBoolean("closed", false).apply()                    // opening Super Translation Panacea wakes everything up again
         GestureService.instance?.refresh()
         if (p.getBoolean("bubble", false)) FloatingButton.show(this)
+        val hwNew = Hardware.firstRun(this)
+        if (hwNew) dlText = "Проверил телефон: " + Hardware.text(Hardware.check(this)).replace("\n", "; ")
         render()
         probe = TextToSpeech(this) { st ->
             if (st == TextToSpeech.SUCCESS) {
@@ -209,7 +211,7 @@ class MainActivity : Activity() {
             addView(cell(R.drawable.card_tt, "Talking translator", true, soon))
             addView(cell(R.drawable.card_vt, "Video Translation", false) { go("vt") }) })
         grid.addView(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL
-            addView(cell(R.drawable.card_sv, "Subtitle Voice", true, soon))
+            addView(cell(R.drawable.card_sv, "Subtitle Voice", false) { startActivity(Intent(this@MainActivity, com.babelo.app.sv.SvActivity::class.java)) })
             addView(cell(R.drawable.card_st, "ScreenTranslator", true, soon)) })
         root.addView(grid)
 
@@ -303,6 +305,11 @@ class MainActivity : Activity() {
         subSp.onPick { i -> p.edit().putString("subs", subKeys[i]).apply() }
         m.addView(txt("Субтитры", 13f, th.dim, false, 10)); m.addView(subSp)
 
+        val hw = card(root, "Ваше устройство")
+        hw.addView(txt(Hardware.text(Hardware.check(this)), 13.5f, th.fg, false, 4))
+        hw.addView(btn("Подобрать модель под моё устройство", 1) {
+            val i = Hardware.apply(this); dlText = "Выбрана модель " + Hardware.label(i.whisper) + " — " + i.why; render(); autoDownload()
+        })
         val d = card(root, "Модели")
         statusTv = txt(dlText.ifEmpty { "Модели скачиваются автоматически сразу после выбора языка, голоса или модели." }, 13.5f, th.fg, false, 4)
         d.addView(statusTv)

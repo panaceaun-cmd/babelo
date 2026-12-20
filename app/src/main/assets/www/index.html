@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Reader</title>
+<style>
+:root{--bg:#fff;--fg:#1b1b1b;--bar:#f1f1f1;--hl:#ffe14d;--muted:#666}
+@media(prefers-color-scheme:dark){:root{--bg:#141414;--fg:#e8e8e8;--bar:#232323;--hl:#8a6d00;--muted:#aaa}}
+*{box-sizing:border-box}html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif}
+#app{display:flex;flex-direction:column;height:100%}
+.bar{background:var(--bar);padding:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding-top:max(8px,env(safe-area-inset-top))}
+button,select{font-size:16px;padding:10px 12px;border-radius:8px;border:1px solid #8884;background:var(--bg);color:var(--fg)}
+button.main{background:#2b6cff;color:#fff;border-color:#2b6cff}
+#info{padding:6px 12px;font-size:14px;color:var(--muted)}
+#text{flex:1;overflow:auto;padding:12px 14px 80px;line-height:1.55;font-size:19px;white-space:pre-wrap;-webkit-overflow-scrolling:touch}
+.h{color:var(--muted);font-weight:700;font-size:.8em;margin-top:.8em}
+.s.cur{background:var(--hl);border-radius:3px}
+::highlight(cur){background:var(--hl);color:inherit}
+#cur{padding:2px 12px;font-size:15px;font-weight:700;color:#14288c}
+@media(prefers-color-scheme:dark){#cur{color:#9db4ff}}
+input[type=file]{display:none}
+</style></head>
+<body><div id="app">
+<div class="bar">
+ <button class="main" id="open">📂 Открыть</button>
+ <button id="prev">⏮</button><button class="main" id="play">▶ Читать</button><button id="next">⏭</button><button id="stop">■</button>
+ <button id="fm">A−</button><button id="fp">A+</button>
+</div>
+<div class="bar">
+ <select id="voice" style="max-width:100%"></select>
+ <label style="font-size:14px"><span id="spd"></span> <input type="range" id="rate" min="0.6" max="2" step="0.1" value="1"></label>
+</div>
+<div class="bar"><select id="mode" style="max-width:100%"></select></div>
+<div id="info">Откройте файл: PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), EPUB, FB2, TXT, HTML. Нажмите на предложение, чтобы читать с него.</div>
+<div id="cur"></div>
+<div id="text"></div>
+<input type="file" id="file" accept=".pdf,.docx,.xlsx,.pptx,.epub,.fb2,.zip,.txt,.md,.html,.htm,.rtf">
+</div>
+<script src="i18n.js"></script>
+<script src="lib/jszip.min.js"></script>
+<script src="lib/mammoth.browser.min.js"></script>
+<script src="lib/pdf.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const LNG=(new URLSearchParams(location.search).get("l")||"en");
+const T=k=>((window.I18N[LNG]||{})[k])||window.I18N.en[k]||k;
+if(["ar","fa","he","ur"].includes(LNG))document.documentElement.dir="rtl";
+document.documentElement.lang=LNG;
+$("open").textContent=T("r_open");$("spd").textContent=T("r_speed");$("play").textContent=T("r_play");$("info").textContent=T("r_hint");
+pdfjsLib.GlobalWorkerOptions.workerSrc="lib/pdf.worker.min.js";
+let sents=[],raws=[],spans=[],idx=0,gen=0,playing=false,paused=false,size=19;
+const L=(ru,en)=>LNG==="ru"?ru:en;
+let lastBlocks=[],docLang="",items=[],trc=new Map(),pend={},tid=0,replaced=new Set();
+const MODES=[
+ ["orig",L("Читать оригинал на языке оригинала","Read the original in its own language")],
+ ["keep",L("Читать перевод, оригинал оставить","Read the translation, keep the original")],
+ ["replace",L("Читать перевод, заменить оригинал переводом на тех же местах","Read the translation, replace the original in place")],
+ ["word",L("Оригинал, затем перевод: по одному слову","Original, then translation: word by word")],
+ ["phrase",L("Оригинал, затем перевод: по фразам","Original, then translation: phrase by phrase")],
+ ["sent",L("Оригинал, затем перевод: по предложениям","Original, then translation: sentence by sentence")],
+ ["all",L("Оригинал, затем перевод: весь текст","Original, then translation: the whole text")]];
+MODES.forEach(([k,t])=>{const o=document.createElement("option");o.value=k;o.textContent=t;$("mode").append(o);});
+const tgtLang=()=>{try{return NativeTr.target()||"ru";}catch(e){return "ru";}};
+window.onTr=(id,res)=>{const f=pend[id];if(f){delete pend[id];f(res||"");}};
+function bridge(call,ms){return new Promise(res=>{const id=++tid;pend[id]=res;try{call(id);}catch(e){delete pend[id];res("");}
+ setTimeout(()=>{if(pend[id]){delete pend[id];res("");}},ms||90000);});}
+function tr(text){if(trc.has(text))return trc.get(text);
+ const p=bridge(id=>NativeTr.translate(id,text,docLang,tgtLang()));trc.set(text,p);return p;}
+
+// ---------- извлечение текста ----------
+const dec=(buf,enc)=>new TextDecoder(enc||"utf-8").decode(buf);
+const clean=t=>t.replace(/[ \t ]+/g," ").split("\n").map(s=>s.trim()).filter(Boolean).join("\n");
+const xmlText=x=>clean(x.replace(/<binary[^>]*>[\s\S]*?<\/binary>/g,"").replace(/<\/(p|title|subtitle|v|stanza|section|a:p|row|si)>/g,"\n").replace(/<[^>]+>/g,"").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&amp;/g,"&"));
+const htmlText=h=>{const d=new DOMParser().parseFromString(h,"text/html");d.querySelectorAll("script,style,head").forEach(e=>e.remove());d.querySelectorAll("p,div,br,li,tr,h1,h2,h3,h4,h5,h6").forEach(e=>e.append("\n"));return clean(d.body?d.body.textContent:"");};
+function decodeText(buf){let t=dec(buf,"utf-8");if(t.includes("�"))t=dec(buf,"windows-1251");return t;}
+async function extract(file){
+ const name=file.name.toLowerCase(),buf=await file.arrayBuffer(),out=[];
+ if(name.endsWith(".pdf")){
+  const pdf=await pdfjsLib.getDocument({data:buf}).promise;
+  for(let i=1;i<=pdf.numPages;i++){const c=await(await pdf.getPage(i)).getTextContent();
+   let t="";for(const it of c.items){t+=it.str+(it.hasEOL?"\n":" ");}t=clean(t);if(t)out.push(["— "+i+" —",t]);}
+ }else if(name.endsWith(".docx")){
+  const r=await mammoth.extractRawText({arrayBuffer:buf});out.push(["",clean(r.value)]);
+ }else if(name.endsWith(".pptx")){
+  const z=await JSZip.loadAsync(buf);
+  const sl=Object.keys(z.files).filter(n=>/^ppt\/slides\/slide\d+\.xml$/.test(n)).sort((a,b)=>+a.match(/\d+/)[0]-+b.match(/\d+/)[0]);
+  for(const n of sl){const t=xmlText(await z.file(n).async("string"));if(t)out.push(["— "+n.match(/\d+/)[0]+" —",t]);}
+ }else if(name.endsWith(".xlsx")){
+  const z=await JSZip.loadAsync(buf);let sst=[];
+  if(z.file("xl/sharedStrings.xml")){const x=await z.file("xl/sharedStrings.xml").async("string");sst=[...x.matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m=>xmlText(m[1].replace(/<\/t>/g,"</t> ")));}
+  const sh=Object.keys(z.files).filter(n=>/^xl\/worksheets\/sheet\d+\.xml$/.test(n));
+  for(const n of sh){const x=await z.file(n).async("string");const lines=[];let k=0;
+   for(const r of x.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)){if(++k>3000)break;const v=[];
+    for(const c of r[1].matchAll(/<c([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)){const m=(c[2]||"").match(/<v>([\s\S]*?)<\/v>/);if(!m)continue;v.push(/t="s"/.test(c[1])?sst[+m[1]]:m[1]);}
+    if(v.length)lines.push("#"+r[0].match(/r="(\d+)"/)[1]+": "+v.join(", ")+".");}
+   if(lines.length)out.push(["— "+n.match(/\d+/)[0]+" —",lines.join("\n")]);}
+ }else if(name.endsWith(".epub")){
+  const z=await JSZip.loadAsync(buf);const opf=Object.keys(z.files).find(n=>n.endsWith(".opf"));let order=[];
+  if(opf){const x=await z.file(opf).async("string"),base=opf.includes("/")?opf.slice(0,opf.lastIndexOf("/")+1):"";
+   const man={};for(const m of x.matchAll(/<item\b[^>]*>/g)){const id=(m[0].match(/\bid="([^"]+)"/)||[])[1],h=(m[0].match(/\bhref="([^"]+)"/)||[])[1];if(id&&h)man[id]=h;}
+   for(const m of x.matchAll(/<itemref\b[^>]*idref="([^"]+)"/g))if(man[m[1]])order.push(base+decodeURIComponent(man[m[1]]));}
+  if(!order.length)order=Object.keys(z.files).filter(n=>/\.(x?html?)$/.test(n)).sort();
+  let i=0;for(const n of order){const f=z.file(n);if(!f)continue;const t=htmlText(await f.async("string"));if(t)out.push(["— "+(++i)+" —",t]);}
+ }else if(name.endsWith(".fb2")){
+  const raw=dec(buf);const enc=(raw.match(/encoding="([\w-]+)"/)||[])[1];out.push(["",xmlText(enc&&!/utf-8/i.test(enc)?dec(buf,enc):raw)]);
+ }else if(name.endsWith(".zip")){
+  const z=await JSZip.loadAsync(buf);const f=Object.keys(z.files).find(n=>n.toLowerCase().endsWith(".fb2"));
+  if(!f)throw new Error("В ZIP нет файла .fb2");out.push(["",xmlText(dec(await z.file(f).async("arraybuffer")))]);
+ }else if(/\.html?$/.test(name)){out.push(["",htmlText(decodeText(buf))]);
+ }else if(name.endsWith(".rtf")){
+  let t=dec(buf,"windows-1251").replace(/\{\\(fonttbl|colortbl|stylesheet|info)(\{[^{}]*\}|[^{}])*\}/g,"").replace(/\\'([0-9a-f]{2})/gi,(m,h)=>new TextDecoder("windows-1251").decode(Uint8Array.of(parseInt(h,16)))).replace(/\\u(-?\d+)\??/g,(m,n)=>String.fromCharCode(+n&65535)).replace(/\\(par|line)\b ?/g,"\n").replace(/\\[a-z]+-?\d* ?/gi,"").replace(/[{}]/g,"");out.push(["",clean(t)]);
+ }else if(/\.(txt|md)$/.test(name)){out.push(["",clean(decodeText(buf))]);
+ }else throw new Error(T("r_unsupported"));
+ return out;
+}
+function splitSent(t){const r=[];let pos=0;const re=/(?<=[.!?…])["'»)\]]*\s+|\n+/g;let m;
+ const push=(a,b)=>{while(b-a>400){let c=t.lastIndexOf(" ",a+400);if(c<=a)c=a+400;r.push([a,c]);a=c+1;}if(/[\p{L}\p{N}]/u.test(t.slice(a,b)))r.push([a,b]);};
+ while((m=re.exec(t))){push(pos,m.index+m[0].trimEnd().length);pos=m.index+m[0].length;}push(pos,t.length);return r;}
+
+// ---------- показ ----------
+function show(blocks,keepLang){
+ lastBlocks=blocks;replaced=new Set();
+ const box=$("text");box.innerHTML="";sents=[];raws=[];spans=[];idx=0;
+ for(const [h,body] of blocks){
+  if(h){const d=document.createElement("div");d.className="h";d.textContent=h;box.append(d);}
+  let last=0;const p=document.createElement("div");
+  for(const [a,b] of splitSent(body)){
+   if(a>last)p.append(body.slice(last,a));
+   const s=document.createElement("span");s.className="s";s.textContent=body.slice(a,b);const i=sents.length;
+   s.onclick=()=>startSent(i);raws.push(body.slice(a,b));sents.push(body.slice(a,b).trim());spans.push(s);p.append(s);last=b;}
+  if(last<body.length)p.append(body.slice(last));box.append(p);
+ }
+ pickVoiceAuto();
+ if(!keepLang){docLang="";trc=new Map();
+  bridge(id=>NativeTr.detect(id,sents.slice(0,40).join(" "))).then(c=>{docLang=c;items=buildItems();pickVoiceAuto();});}
+ items=buildItems();
+}
+function buildItems(){
+ let mode=$("mode").value||"orig";if(!docLang||docLang===tgtLang())mode="orig";
+ const it=[],push=(i,kind,a,b,src)=>it.push({i,kind,a,b,src});
+ if(mode==="orig")sents.forEach((t,i)=>push(i,"o",null,null,t));
+ else if(mode==="keep"||mode==="replace")sents.forEach((t,i)=>push(i,"t",null,null,t));
+ else if(mode==="sent")sents.forEach((t,i)=>{push(i,"o",null,null,t);push(i,"t",null,null,t);});
+ else if(mode==="all"){sents.forEach((t,i)=>push(i,"o",null,null,t));sents.forEach((t,i)=>push(i,"t",null,null,t));}
+ else if(mode==="phrase"){raws.forEach((raw,i)=>{const cuts=[];let pos=0;const re=/[,;:—–]\s+/g;let m;
+   while((m=re.exec(raw))){const end=m.index+1;if(end-pos>=12){cuts.push([pos,end]);pos=m.index+m[0].length;}}
+   cuts.push([pos,raw.length]);
+   if(cuts.length>1&&cuts[cuts.length-1][1]-cuts[cuts.length-1][0]<12){const l=cuts.pop();cuts[cuts.length-1][1]=l[1];}
+   for(const [a,b] of cuts){const seg=raw.slice(a,b).trim();if(!seg)continue;push(i,"o",a,b,seg);push(i,"t",a,b,seg);}});}
+ else if(mode==="word"){raws.forEach((raw,i)=>{const re=/[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*/gu;let m;
+   while((m=re.exec(raw))){if(!/\p{L}/u.test(m[0]))continue;push(i,"o",m.index,m.index+m[0].length,m[0]);push(i,"t",m.index,m.index+m[0].length,m[0]);}});}
+ return it;
+}
+function clearMark(){document.querySelectorAll(".s.cur").forEach(e=>e.classList.remove("cur"));try{CSS.highlights.delete("cur");}catch(e){}}
+function mark(i){clearMark();const s=spans[i];if(s){s.classList.add("cur");s.scrollIntoView({block:"center",behavior:"smooth"});}}
+function markItem(it){
+ if(it.a==null||replaced.has(it.i)){mark(it.i);return;}
+ const s=spans[it.i];if(!s)return;
+ try{const n=s.firstChild;const r=new Range();r.setStart(n,it.a);r.setEnd(n,Math.min(it.b,n.length));
+  clearMark();CSS.highlights.set("cur",new Highlight(r));s.scrollIntoView({block:"center",behavior:"smooth"});
+ }catch(e){mark(it.i);}
+}
+function sentToItem(i){const k=items.findIndex(x=>x.i>=i&&x.kind==="o");return k>=0?k:Math.max(0,items.findIndex(x=>x.i>=i));}
+function startSent(i){items=buildItems();start(sentToItem(i));}
+
+// ---------- озвучка ----------
+const voiceSel=$("voice");let voices=[];
+function loadVoices(){voices=speechSynthesis.getVoices();const cur=voiceSel.value;voiceSel.innerHTML='<option value="">'+T("r_voice_auto")+'</option>';
+ voices.forEach((v,i)=>{const o=document.createElement("option");o.value=i;o.textContent=v.name+" ("+v.lang+")";voiceSel.append(o);});voiceSel.value=cur;}
+if("speechSynthesis" in window){loadVoices();speechSynthesis.onvoiceschanged=loadVoices;}
+let autoLang="en-US";
+function pickVoiceAuto(){const t=sents.slice(0,30).join(" ");const cy=(t.match(/[Ѐ-ӿ]/g)||[]).length,la=(t.match(/[A-Za-z]/g)||[]).length;autoLang=cy>la?"ru-RU":"en-US";
+ const n=sents.length;$("info").textContent=T("r_sentences")+" "+n+". "+(n?T("r_textlang")+" "+(docLang||autoLang)+". "+L("Перевод на: ","Translate to: ")+tgtLang()+". ":"");}
+function pickVoice(lang){
+ const sel=voiceSel.value!==""?voices[+voiceSel.value]:null;
+ const p=(lang||"").slice(0,2).toLowerCase();
+ if(sel&&(!p||sel.lang.toLowerCase().startsWith(p)))return sel;
+ try{const want=NativeTr.voiceName();const w=voices.find(v=>v.name===want&&v.lang.toLowerCase().startsWith(p));if(w)return w;}catch(e){}
+ return p?voices.find(v=>v.lang.toLowerCase().startsWith(p))||null:null;}
+async function speak(k,g){
+ if(g!==gen)return;
+ if(k>=items.length){stopAll();$("info").textContent=T("r_done");idx=0;$("cur").textContent="";return;}
+ idx=k;const it=items[k];let text=it.src,lang=docLang||autoLang;
+ if(it.kind==="t"){const t=await tr(it.src);if(g!==gen)return;if(t){text=t;lang=tgtLang();}}
+ for(let j=k+1;j<=k+3&&j<items.length;j++)if(items[j].kind==="t")tr(items[j].src);
+ const mode=$("mode").value;
+ if(it.kind==="t"){$("cur").textContent=L("Перевод: ","Translation: ")+text;
+  if(mode==="replace"&&!replaced.has(it.i)&&text!==it.src&&spans[it.i]){spans[it.i].textContent=text;replaced.add(it.i);}}
+ else $("cur").textContent="";
+ markItem(it);
+ const u=new SpeechSynthesisUtterance(text);u.rate=+$("rate").value;
+ const v=pickVoice(lang);if(v){u.voice=v;u.lang=v.lang;}else u.lang=lang;
+ let done=false;
+ const next=()=>{if(done)return;done=true;clearTimeout(wd);speak(k+1,g);};
+ u.onend=next;u.onerror=e=>{if(e.error==="canceled"||e.error==="interrupted")return;next();};
+ const wd=setTimeout(()=>{if(!speechSynthesis.speaking&&!paused)next();},4000+text.length*120);
+ speechSynthesis.speak(u);
+}
+function start(k){if(!items.length)items=buildItems();if(!items.length)return;speechSynthesis.cancel();gen++;playing=true;paused=false;$("play").textContent=T("r_pause");const g=gen;setTimeout(()=>speak(k,g),80);}
+function stopAll(){gen++;playing=paused=false;speechSynthesis.cancel();$("play").textContent=T("r_play");}
+$("play").onclick=()=>{if(!sents.length){$("open").click();return;}
+ if(playing&&!paused){paused=true;speechSynthesis.pause();$("play").textContent=T("r_resume");}
+ else if(playing&&paused){paused=false;speechSynthesis.resume();$("play").textContent=T("r_pause");}
+ else{items=buildItems();start(idx);}};
+$("stop").onclick=stopAll;
+$("prev").onclick=()=>{const cur=items[idx]?items[idx].i:0;const k=sentToItem(Math.max(0,cur-1));playing?start(k):(idx=k,markItem(items[k]));};
+$("next").onclick=()=>{const cur=items[idx]?items[idx].i:0;const k=sentToItem(Math.min(sents.length-1,cur+1));playing?start(k):(idx=k,markItem(items[k]));};
+$("fm").onclick=()=>{size=Math.max(12,size-2);$("text").style.fontSize=size+"px";};
+$("fp").onclick=()=>{size=Math.min(40,size+2);$("text").style.fontSize=size+"px";};
+voiceSel.onchange=()=>{if(playing)start(idx);};
+$("mode").onchange=()=>{const cur=items[idx]?items[idx].i:0;const was=playing;stopAll();
+ if(replaced.size&&$("mode").value!=="replace")show(lastBlocks,true);
+ items=buildItems();idx=sentToItem(cur);$("cur").textContent="";if(was)start(idx);};
+$("open").onclick=()=>$("file").click();
+$("file").onchange=async e=>{const f=e.target.files[0];if(!f)return;stopAll();$("info").textContent=T("r_loading")+" "+f.name+" …";
+ try{const b=await extract(f);if(!b.length)throw new Error(T("r_notext"));show(b);}
+ catch(err){$("info").textContent=T("r_error")+" "+(err.message||err);}
+ e.target.value="";};
+</script></body></html>
