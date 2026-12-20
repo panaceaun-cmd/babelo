@@ -22,6 +22,10 @@ object Duck {
             val max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
             runCatching { am.setStreamVolume(AudioManager.STREAM_ALARM, max, 0) }   // level of the translation is set by gain (dub_vol %), the side buttons change it
         }
+        if (Route.isBt(Route.best(ctx))) {                    // Bluetooth: the translation is on the call channel of the headset
+            if (!sp.contains("saved_call")) sp.edit().putInt("saved_call", am.getStreamVolume(AudioManager.STREAM_VOICE_CALL)).commit()
+            runCatching { am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL), 0) }
+        }
         if (ch == 1) runCatching {                            // the level may have been changed meanwhile: translation must never stay silent
             val max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
             if (am.getStreamVolume(AudioManager.STREAM_ALARM) < max) am.setStreamVolume(AudioManager.STREAM_ALARM, max, 0)
@@ -33,6 +37,10 @@ object Duck {
         if (sp.contains("muted_vol")) {
             runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, sp.getInt("muted_vol", 0), 0) }
             sp.edit().remove("muted_vol").commit()
+        }
+        if (sp.contains("saved_call")) {
+            runCatching { am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, sp.getInt("saved_call", 0), 0) }
+            sp.edit().remove("saved_call").commit()
         }
         if (sp.contains("saved_alarm")) {
             runCatching { am.setStreamVolume(AudioManager.STREAM_ALARM, sp.getInt("saved_alarm", 0), 0) }

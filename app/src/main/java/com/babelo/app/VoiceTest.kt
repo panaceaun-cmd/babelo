@@ -15,7 +15,7 @@ object VoiceTest {
         val am = ctx.getSystemService(AudioManager::class.java)
         val dev = Route.best(ctx)
         val names = when (lang) { "ru" -> listOf("будильник", "связь", "медиа"); "es" -> listOf("alarma", "llamada", "multimedia"); else -> listOf("alarm", "call", "media") }
-        val chs = if (dev != null) listOf(1) else listOf(1, 2, 0)           // с гарнитурой звук идёт в неё одним путём
+        val chs = if (dev != null) listOf(if (Route.isBt(dev)) 2 else 1) else listOf(1, 2, 0)   // Bluetooth: канал связи гарнитуры (у A2DP громкость одна на всё)
         val report = StringBuilder("Проверка голоса. Звук на: ${Route.name(dev)}.\n")
         for ((k, ch) in chs.withIndex()) {
             val n = names[listOf(1, 2, 0).indexOf(ch)]

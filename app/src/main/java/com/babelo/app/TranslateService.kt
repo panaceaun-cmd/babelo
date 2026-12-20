@@ -683,6 +683,7 @@ class DubPlayer(private val ctx: android.content.Context, private val forceCh: I
         if (track == null || rate != a.rate) {
             release(); rate = a.rate
             val usage = usageNow(); usedUsage = usage
+            if (usage == AudioAttributes.USAGE_VOICE_COMMUNICATION) Route.enterComm(ctx)
             track = AudioTrack.Builder()
                 .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
@@ -690,8 +691,8 @@ class DubPlayer(private val ctx: android.content.Context, private val forceCh: I
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                 .setBufferSizeInBytes(rate * 2 * 8).setTransferMode(AudioTrack.MODE_STREAM).build()
             track!!.setVolume(1f)
-            runCatching { track!!.setPreferredDevice(Route.best(ctx)) }          // Bluetooth-гарнитура или наушники, если подключены
-            devCb = Route.watch(ctx) { runCatching { track?.setPreferredDevice(Route.best(ctx)) } }
+            runCatching { track!!.setPreferredDevice(Route.target(ctx)) }          // Bluetooth-гарнитура или наушники, если подключены
+            devCb = Route.watch(ctx) { runCatching { track?.setPreferredDevice(Route.target(ctx)) } }
             track!!.play(); frames = 0
         }
         val g = Cfg.dubVolPct(ctx) / 100f                                  // live setting from the menus
@@ -713,7 +714,7 @@ class DubPlayer(private val ctx: android.content.Context, private val forceCh: I
             "проиграно ${t.playbackHeadPosition}/$frames").apply()
         delay(60); release()
     }
-    fun release() { Route.unwatch(ctx, devCb); devCb = null; track?.let { runCatching { it.stop(); it.release() } }; track = null; first = true }
+    fun release() { Route.leaveComm(ctx); Route.unwatch(ctx, devCb); devCb = null; track?.let { runCatching { it.stop(); it.release() } }; track = null; first = true }
 }
 
 /** Stereo 48 kHz -> mono 16 kHz (average channels, average every 3 frames). */
