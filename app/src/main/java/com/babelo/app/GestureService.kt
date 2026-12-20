@@ -123,6 +123,20 @@ class GestureService : AccessibilityService() {
         }
     }
 
+    private var lastKey = 0L
+    /** Side volume buttons control the translation volume while translating (otherwise they work as usual). */
+    override fun onKeyEvent(event: android.view.KeyEvent): Boolean {
+        val k = event.keyCode
+        if ((k != android.view.KeyEvent.KEYCODE_VOLUME_UP && k != android.view.KeyEvent.KEYCODE_VOLUME_DOWN) || !TranslateService.running) return false
+        if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+            val n = Duck.step(this, k == android.view.KeyEvent.KEYCODE_VOLUME_UP)
+            h.post {
+                android.widget.Toast.makeText(this, "Громкость перевода: " + (if (n == 0) "выкл" else "$n %"), android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+        return true
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() {}
     override fun onDestroy() {

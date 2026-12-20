@@ -94,7 +94,7 @@ object MenuOverlay {
             SubtitleOverlay.show(ctx, "Не успевает озвучивать: ускорьте озвучку ползунком «Скорость озвучки» или включите «Видео ждёт, пока фраза договорит».")
         })
         slider("Скорость озвучки", 70, 150, "speed_pct", 100) { "$it %" }
-        slider("Громкость перевода", 10, 200, "dub_vol", 100) { "$it %" }
+        slider("Громкость перевода", 10, 200, "dub_vol", 40) { "$it %" }
         val chNames = listOf("Звук озвучки: медиа (оригинал слышно)", "Звук озвучки: будильник (оригинал заглушён)", "Звук озвучки: связь (оригинал заглушён)")
         val ch = button(chNames[Cfg.dubChannel(ctx).coerceIn(0, 2)]) {}
         ch.setOnClickListener { val n = (Cfg.dubChannel(ctx) + 1) % 3; p.edit().putInt("dub_ch", n).apply(); ch.text = chNames[n] }

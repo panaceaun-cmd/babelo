@@ -20,8 +20,7 @@ object Duck {
         if (ch == 1 && !sp.contains("saved_alarm")) {         // "Громкость перевода" sets the alarm-stream level
             sp.edit().putInt("saved_alarm", am.getStreamVolume(AudioManager.STREAM_ALARM)).commit()
             val max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-            val lvl = Math.round(max * (Cfg.dubVolPct(ctx) / 100f).coerceIn(0.1f, 1f)).coerceAtLeast(1)
-            runCatching { am.setStreamVolume(AudioManager.STREAM_ALARM, lvl, 0) }
+            runCatching { am.setStreamVolume(AudioManager.STREAM_ALARM, max, 0) }   // level of the translation is set by gain (dub_vol %), the side buttons change it
         }
     }
 
@@ -35,5 +34,13 @@ object Duck {
             runCatching { am.setStreamVolume(AudioManager.STREAM_ALARM, sp.getInt("saved_alarm", 0), 0) }
             sp.edit().remove("saved_alarm").commit()
         }
+    }
+
+    /** Side volume buttons while translating: changes the translation volume (dub_vol, %) in steps of 10. Returns the new value. */
+    fun step(ctx: Context, up: Boolean): Int {
+        val v = Cfg.dubVolPct(ctx)
+        val n = (if (up) Math.min(100, (v / 10) * 10 + 10) else Math.max(10, (Math.ceil(v / 10.0).toInt() - 1) * 10)).coerceIn(10, 100)
+        Cfg.p(ctx).edit().putInt("dub_vol", n).apply()
+        return n
     }
 }
