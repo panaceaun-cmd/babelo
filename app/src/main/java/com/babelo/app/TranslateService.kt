@@ -689,7 +689,7 @@ class DubPlayer(private val ctx: android.content.Context) {
                 .setBufferSizeInBytes(rate * 2 * 8).setTransferMode(AudioTrack.MODE_STREAM).build()
             track!!.setVolume(1f)
             runCatching { track!!.setPreferredDevice(Route.best(ctx)) }          // Bluetooth-гарнитура или наушники, если подключены
-            devCb = Route.watch(ctx) { runCatching { track?.setPreferredDevice(Route.best(ctx)) }; if (Route.best(ctx) != null) Duck.restore(ctx) }
+            devCb = Route.watch(ctx) { runCatching { track?.setPreferredDevice(Route.best(ctx)) } }
             track!!.play(); frames = 0
         }
         val g = Cfg.dubVolPct(ctx) / 100f                                  // live setting from the menus

@@ -7,6 +7,7 @@ import android.speech.tts.UtteranceProgressListener
 import com.google.mlkit.nl.translate.*
 import com.k2fsa.sherpa.onnx.*
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -146,6 +147,17 @@ class SherpaTts(private val espeak: File, private val speed: () -> Float, privat
 /** The phone's own speech engine (Google / Samsung): always available fallback, also selectable as a voice. */
 class SystemTtsEngine(private val ctx: Context) {
     private var tts: TextToSpeech? = null
+    private val viaScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    private var viaJob: kotlinx.coroutines.Job? = null
+    private var viaPlayer: DubPlayer? = null
+
+    /** Гарнитура подключена: системный голос синтезируется в аудио и играет нашим проигрывателем прямо в гарнитуру. */
+    private suspend fun playViaTrack(text: String, lang: String, rate: Float?) {
+        val t = ensure(); configure(t, lang); if (rate != null) t.setSpeechRate(rate)
+        val a = synth(text, lang)
+        val d = DubPlayer(ctx); viaPlayer = d
+        try { d.write(a); d.finish() } finally { d.release() }
+    }
 
     private suspend fun ensure(): TextToSpeech {
         tts?.let { return it }
@@ -169,6 +181,7 @@ class SystemTtsEngine(private val ctx: Context) {
 
     /** The phone's engine plays by itself (its own audio path) and we wait until it has finished. */
     suspend fun speak(text: String, lang: String) {
+        if (Route.best(ctx) != null) { playViaTrack(text, lang, null); return }
         val t = ensure()
         configure(t, lang)
         val usage = Route.usage(ctx)
@@ -194,6 +207,12 @@ class SystemTtsEngine(private val ctx: Context) {
     }
     /** Starts speaking at once and returns (the synchronous mode schedules phrases by video time). */
     suspend fun say(text: String, lang: String, rate: Float, queued: Boolean = false) {
+        if (Route.best(ctx) != null) {
+            val prev = viaJob
+            if (!queued) { prev?.cancel(); viaPlayer?.release() }
+            viaJob = viaScope.launch { if (queued) prev?.join(); runCatching { playViaTrack(text, lang, rate) } }
+            return
+        }
         val t = ensure()
         configure(t, lang)
         t.setSpeechRate(rate)
@@ -204,8 +223,8 @@ class SystemTtsEngine(private val ctx: Context) {
         if (t.speak(text, if (queued) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, params, "y" + System.nanoTime()) != TextToSpeech.SUCCESS)
             throw IllegalStateException("синтезатор отклонил запрос")
     }
-    fun stop() { runCatching { tts?.stop() } }
-    fun speaking(): Boolean = runCatching { tts?.isSpeaking == true }.getOrDefault(false)
+    fun stop() { runCatching { tts?.stop() }; viaJob?.cancel(); runCatching { viaPlayer?.release() } }
+    fun speaking(): Boolean = runCatching { tts?.isSpeaking == true }.getOrDefault(false) || viaJob?.isActive == true
 
     suspend fun synth(text: String, lang: String): Audio {
         val t = ensure()

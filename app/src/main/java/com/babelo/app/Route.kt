@@ -25,10 +25,11 @@ object Route {
 
     fun name(d: AudioDeviceInfo?): String = d?.let { (it.productName?.toString() ?: "гарнитура") } ?: "динамик телефона"
 
-    /** С гарнитурой перевод идёт как обычное «медиа» — система сама направляет его в наушники; без гарнитуры — выбранный канал. */
-    fun usage(ctx: Context): Int = if (best(ctx) != null) AudioAttributes.USAGE_MEDIA else when (Cfg.dubChannel(ctx)) {
+    /** Канал перевода. Выбранный канал сохраняется (оригинал в «медиа» глушится, перевод идёт отдельным потоком);
+     *  с гарнитурой «связь» заменяется на «будильник», а звук направляется в гарнитуру (setPreferredDevice). */
+    fun usage(ctx: Context): Int = when (Cfg.dubChannel(ctx)) {
         1 -> AudioAttributes.USAGE_ALARM
-        2 -> AudioAttributes.USAGE_VOICE_COMMUNICATION
+        2 -> if (best(ctx) != null) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_VOICE_COMMUNICATION
         else -> AudioAttributes.USAGE_MEDIA
     }
 
