@@ -65,7 +65,9 @@ class SubtitleService : Service() {
     private var ttsReady = false
     private var translator: Translator? = null
     private var translatorReady = false
+    companion object { @Volatile var active = false }
     @Volatile private var running = false
+        set(v) { field = v; active = v }
     @Volatile private var paused = false
     @Volatile private var picking = false
     private var cand = ""

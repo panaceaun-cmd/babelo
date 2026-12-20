@@ -34,6 +34,9 @@ object Toggle {
         if (TranslateService.running) {                                    // a direction is working: its own menu
             Launcher.hide(ctx)
             if (MenuOverlay.isShown) MenuOverlay.hide(ctx) else MenuOverlay.show(ctx)
+        } else if (com.babelo.app.sv.SubtitleService.active || com.babelo.app.sv.OverlayOcrService.active) {   // Subtitle Voice works: its own menu
+            Launcher.hide(ctx); MenuOverlay.hide(ctx)
+            ctx.startActivity(Intent(ctx, com.babelo.app.sv.SvActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } else {                                                           // nothing is happening: the menu of the 4 directions
             MenuOverlay.hide(ctx)
             if (Launcher.isShown) Launcher.hide(ctx) else Launcher.show(ctx)

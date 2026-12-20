@@ -296,6 +296,10 @@ class SvActivity : ComponentActivity() {
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         banner.addView(TextView(this).apply { text = getString(R.string.howto); textSize = 14f; setTextColor(pHeadFg); setPadding(0, dp(8), 0, 0) })
         root.addView(banner, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(-dp(14), 0, -dp(14), 0) })
+        root.addView(Button(this).apply {                                  // back to the menu of the 4 directions
+            text = "◀ Назад в меню Super Translation"; isAllCaps = false
+            setOnClickListener { com.babelo.app.Launcher.show(applicationContext); finish() }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         // закладки
         val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }

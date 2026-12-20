@@ -79,7 +79,9 @@ class OverlayOcrService : Service() {
     override fun attachBaseContext(newBase: Context) { super.attachBaseContext(wrapUi(newBase)) }
     override fun onBind(intent: Intent?): IBinder? = null
 
+    companion object { @Volatile var active = false }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        active = true
         if (intent?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
         if (alive) return START_NOT_STICKY
         startFg()
@@ -294,6 +296,7 @@ class OverlayOcrService : Service() {
     }
 
     override fun onDestroy() {
+        active = false
         alive = false
         removeResults()
         dot?.remove()
