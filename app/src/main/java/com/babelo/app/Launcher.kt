@@ -1,5 +1,7 @@
 package com.babelo.app
 
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -60,6 +62,15 @@ object Launcher {
             setPadding(0, dp(10), 0, dp(4))
             setOnClickListener { hide(ctx); ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         })
+        fun wide(t: String, col: Int, f: () -> Unit) = TextView(ctx).apply {
+            text = t; textSize = 14f; gravity = Gravity.CENTER; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(11), 0, dp(11))
+            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(col) }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(4), dp(6), dp(4), 0) }
+            setOnClickListener { f() }
+        }
+        panel.addView(wide("Перезапустить программу", Color.rgb(140, 100, 20)) { hide(ctx); restart(ctx) })
+        panel.addView(wide("Полное закрытие программы", Color.rgb(140, 35, 35)) { hide(ctx); FullClose.run(ctx) })
         val lp = WindowManager.LayoutParams(dp(320), WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
@@ -75,4 +86,18 @@ object Launcher {
         val wm = c.applicationContext.getSystemService(WindowManager::class.java)
         view.animate().translationX(view.width.toFloat()).setDuration(180).withEndAction { runCatching { wm.removeView(view) } }.start()
     } }
+
+    /** Stops everything, restores the sound levels and starts the program again (new process). */
+    fun restart(c: Context) {
+        val ctx = c.applicationContext
+        Toggle.quit(ctx); MenuOverlay.hide(ctx); FloatingButton.hide(ctx)
+        runCatching { ctx.startService(Intent(ctx, TranslateService::class.java).setAction(TranslateService.ACTION_QUIT)) }
+        val again = PendingIntent.getActivity(ctx, 77, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT)
+        runCatching { ctx.getSystemService(AlarmManager::class.java).set(AlarmManager.RTC, System.currentTimeMillis() + 1500, again) }
+        h.postDelayed({
+            Duck.restore(ctx); Engines.release()
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }, 700)
+    }
 }
