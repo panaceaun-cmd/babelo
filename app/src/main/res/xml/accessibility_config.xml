@@ -2,7 +2,7 @@
   android:canRequestTouchExplorationMode="true"
   android:canRequestFilterKeyEvents="true"
   android:canRetrieveWindowContent="true"
-  android:accessibilityFlags="flagRequestFilterKeyEvents|flagReportViewIds"
+  android:accessibilityFlags="flagRequestFilterKeyEvents|flagReportViewIds|flagRetrieveInteractiveWindows"
   android:accessibilityEventTypes="typeWindowStateChanged"
   android:accessibilityFeedbackType="feedbackGeneric"
   android:description="@string/app_name"/>

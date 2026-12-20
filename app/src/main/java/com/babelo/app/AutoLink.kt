@@ -42,10 +42,36 @@ object AutoLink {
         p.edit().putString("autolink_info", (p.getString("autolink_info", "") + "\n" + s).takeLast(900)).apply()
     }
 
+    @Volatile private var origCtl: android.media.session.MediaController? = null
+    private val CLOSE = listOf("Закрыть", "Close", "Cerrar", "Schließen", "Fermer", "Chiudi")
+
+    /** The original video (its small YouTube window) must not play or disturb: stop it and close the little window. */
+    fun closeOriginal(ctx: Context) {
+        runCatching { origCtl?.transportControls?.pause(); origCtl?.transportControls?.stop() }
+        origCtl = null
+        val svc = GestureService.instance ?: return
+        var tries = 0
+        val t = object : Runnable {
+            override fun run() {
+                var closed = false
+                runCatching {
+                    for (w in svc.windows) {
+                        val r = w.root ?: continue
+                        if (r.packageName?.toString()?.contains("youtube") != true) continue
+                        if (clickByText(r, CLOSE)) { closed = true; info(ctx, "маленькое окно YouTube закрыто"); break }
+                    }
+                }
+                if (!closed && ++tries < 6) h.postDelayed(this, 700)
+            }
+        }
+        h.postDelayed(t, 600)
+    }
+
     private val ID = Regex("""^[A-Za-z0-9_-]{11}$""")
     private fun fromSession(ctx: Context): String? {
         val c = runCatching { MediaBridge.session(ctx) }.getOrNull() ?: return null
         val md = c.metadata ?: return null
+        if (c.packageName != ctx.packageName) origCtl = c
         val sb = StringBuilder("метаданные плеера ${c.packageName}:")
         var found: String? = null
         for (k in md.keySet()) {

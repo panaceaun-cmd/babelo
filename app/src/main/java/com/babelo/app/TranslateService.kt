@@ -443,11 +443,12 @@ class TranslateService : Service() {
 
     /** Перемотка с проверкой: false, если плеер остался на прежнем месте. */
     private suspend fun seekAndWait(player: MediaController, ms: Long): Boolean {
-        player.transportControls.seekTo(ms)
         val t0 = System.currentTimeMillis()
-        while (System.currentTimeMillis() - t0 < 3000) {
+        var last = 0L
+        while (System.currentTimeMillis() - t0 < 15000) {             // a video from the net needs time to re-buffer after a rewind
+            if (System.currentTimeMillis() - last > 3500) { player.transportControls.seekTo(ms); last = System.currentTimeMillis() }
             val p = MediaBridge.position(player)
-            if (p != null && abs(p - ms) < 1200) return true
+            if (p != null && abs(p - ms) < 1500) return true
             delay(60)
         }
         return false

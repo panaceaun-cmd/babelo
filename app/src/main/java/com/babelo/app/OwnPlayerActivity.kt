@@ -52,6 +52,7 @@ class OwnPlayerActivity : Activity() {
     private lateinit var web: WebView
     private val h = Handler(Looper.getMainLooper())
     private var autoStarted = false
+    @Volatile private var seekTarget = -1L
     private var askedFocus = false
     private var loaded = false
     private var wantPlay = true
@@ -93,7 +94,7 @@ class OwnPlayerActivity : Activity() {
             override fun onPlay() { wantPlay = true; js("var v=document.querySelector('video');if(v)v.play();") }
             override fun onPause() { wantPlay = false; js("var v=document.querySelector('video');if(v)v.pause();") }
             override fun onSetPlaybackSpeed(speed: Float) { rate = speed.coerceIn(0.5f, 2.5f); js("var v=document.querySelector('video');if(v){v.playbackRate=$rate;}") }
-            override fun onSeekTo(pos: Long) { js("var v=document.querySelector('video');if(v)v.currentTime=${pos / 1000.0};") }
+            override fun onSeekTo(pos: Long) { seekTarget = pos; js("var v=document.querySelector('video');if(v)v.currentTime=${pos / 1000.0};") }
         })
         s.isActive = true; session = s
         setState(PlaybackState.STATE_PAUSED, 0L)
@@ -112,6 +113,7 @@ class OwnPlayerActivity : Activity() {
         loaded = true; autoStarted = false; AutoLink.freshAt = 0L
         Toast.makeText(this, "Открываю видео в окне программы…", Toast.LENGTH_SHORT).show()
         web.loadUrl(normalize(u))
+        AutoLink.closeOriginal(this)
     }
 
     /** Foreground window may read the clipboard: a copied link opens at once, otherwise ask for it. */
