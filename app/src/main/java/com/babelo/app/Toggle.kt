@@ -45,11 +45,7 @@ object Toggle {
 
     /** Start Video Translation (called from the launcher card). */
     /** Continuous mode needs a player we can pause / seek: if there is none, the video opens in our own window (like the built-in browser on Windows). */
-    fun needsOwnPlayer(ctx: Context): Boolean {
-        if (Cfg.mode(ctx) != "continuous") return false
-        val s = MediaBridge.session(ctx)                                  // only a player that really reports position, seeks and plays is good enough
-        return !(MediaBridge.canSeek(s) && MediaBridge.position(s) != null && s?.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING)
-    }
+    fun needsOwnPlayer(ctx: Context): Boolean = Cfg.mode(ctx) == "continuous" && !OwnPlayerActivity.isActive()   // like on Windows: continuous translation always plays in our own window
     fun begin(c: Context, direct: Boolean = false) {
         val ctx = c.applicationContext
         if (!direct && needsOwnPlayer(ctx)) { if (AutoLink.fresh()) OwnPlayerActivity.open(ctx, null, true) else AutoLink.start(ctx); return }

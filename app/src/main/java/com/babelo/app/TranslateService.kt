@@ -85,6 +85,9 @@ class TranslateService : Service() {
         last?.let { e.putString("last_phrase", it) }
         e.apply()
     }
+    /** Whisper and some players return markers instead of speech: [BLANK_AUDIO], (music), ♪ - they are not translated or spoken. */
+    private fun stripNoise(t: String) = t.replace(Regex("""\[[^\]]*\]|\([^)]*\)|[♪♫*]+"""), " ").replace(Regex("\\s+"), " ").trim()
+
     private fun lastError(t: Throwable) =
         getSharedPreferences("b", MODE_PRIVATE).edit().putString("last_error", "${t.javaClass.simpleName}: ${t.message}").apply()
 
@@ -217,7 +220,7 @@ class TranslateService : Service() {
             suspend fun prepare(ph: Phrase) {
                 try {
                     if (!loaded) { eng.await(); loaded = true }
-                    val (text, detected) = stt.transcribe(ph.pcm, RATE, sourceLang)
+                    val (rawText, detected) = stt.transcribe(ph.pcm, RATE, sourceLang); val text = stripNoise(rawText)
                     val secs = ph.pcm.size / RATE.toFloat()
                     val from = smoothLang(detected, secs)
                     when {
@@ -249,7 +252,7 @@ class TranslateService : Service() {
                 try {
                     if (!loaded) { SubtitleOverlay.show(this@TranslateService, "⏳ Подождите: загружаю модели распознавания и перевода (первый раз — до минуты). Скоро начнётся перевод"); eng.await(); SubtitleOverlay.show(this@TranslateService, "✅ Модели загружены — перевод начинается", 2500); loaded = true }
                     if (canPause) pauseVid(player)
-                    val (text, detected) = stt.transcribe(ph.pcm, RATE, sourceLang)
+                    val (rawText, detected) = stt.transcribe(ph.pcm, RATE, sourceLang); val text = stripNoise(rawText)
                     val secs = ph.pcm.size / RATE.toFloat()
                     val from = smoothLang(detected, secs)
                     when {
@@ -550,7 +553,8 @@ class TranslateService : Service() {
         val p0 = startAt ?: (MediaBridge.position(player) ?: throw IllegalStateException("не удалось узнать позицию видео"))
         syncItems.clear(); pending.set(0); loudFrames.set(0)
         gate = false; phase = PH_PREP
-        if (first) { Duck.restore(this); watch.guard(2500); MediaBridge.play(this, player) } else Duck.apply(this)
+        if (first) { Duck.restore(this); watch.guard(2500); MediaBridge.play(this, player) }
+        Duck.apply(this)                                                  // the original is silent from the very start (recording does not depend on the volume)
         val fast = Cfg.prepSpeed(this)
         if (fast > 1.01f) { watch.guard(1500); runCatching { player.transportControls.setPlaybackSpeed(fast) } }   // quicker preparation of the block (own player and players that allow it)
         var unmuted = false
@@ -569,7 +573,7 @@ class TranslateService : Service() {
             SubtitleOverlay.show(this, if (playingNow)
                 "⏳ Подождите, скоро начнётся перевод\nподгрузка $pct % · осталось ≈ $leftS с · " + (if (first) "оригинал слышно один раз" else "видео идёт без звука")
                 else "⏸ Видео на паузе — нажмите Play, подгрузка продолжится\n(сейчас $pct %)")
-            if (!first && !unmuted && pos - p0 > 6000 && loudFrames.get() == 0) { Duck.restore(this); unmuted = true }   // без звука запись ничего не слышит
+            if (!unmuted && pos - p0 > 6000 && loudFrames.get() == 0) { Duck.restore(this); unmuted = true }   // без звука запись ничего не слышит
             delay(150)
         }
         var w = 0

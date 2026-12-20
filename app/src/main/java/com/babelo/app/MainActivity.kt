@@ -167,7 +167,7 @@ class MainActivity : Activity() {
     private fun header(root: LinearLayout) {
         root.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.babelo_banner); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER },
+            addView(ImageView(this@MainActivity).apply { setImageResource(if (page == "vt") R.drawable.vt_banner else R.drawable.babelo_banner); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(TextView(this@MainActivity).apply {                    // ✕ top right: minimise the app
                 text = "✕"; textSize = 28f; setTextColor(th.fg); setPadding(dp(14), dp(4), dp(4), dp(4))

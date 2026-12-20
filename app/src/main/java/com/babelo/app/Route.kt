@@ -56,7 +56,7 @@ object Route {
     fun leaveComm(ctx: Context) {
         if (!commOn) return
         offJob?.let { hh.removeCallbacks(it) }
-        offJob = Runnable { leaveCommNow(ctx) }.also { hh.postDelayed(it, 8000) }
+        offJob = Runnable { leaveCommNow(ctx) }.also { hh.postDelayed(it, 30000) }
     }
     fun leaveCommNow(ctx: Context) {
         if (!commOn) return
