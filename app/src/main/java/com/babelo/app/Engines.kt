@@ -69,6 +69,7 @@ object Engines {
 
     fun isSystemVoice(ctx: Context, lang: String) = Cfg.voiceId(ctx, lang)?.startsWith("sys") == true
     suspend fun speakSystem(ctx: Context, text: String, lang: String) { initTts(ctx); sys!!.speak(text, lang) }
+    suspend fun sysSynth(ctx: Context, text: String, lang: String): Audio { initTts(ctx); return sys!!.synth(text, lang) }
     suspend fun sayNow(ctx: Context, text: String, lang: String, rate: Float) { initTts(ctx); sys!!.say(text, lang, rate) }
     /** Фраза ставится в очередь: договаривается до конца, следующая звучит после неё. */
     suspend fun sayQueued(ctx: Context, text: String, lang: String, rate: Float) { initTts(ctx); sys!!.say(text, lang, rate, true) }
@@ -170,11 +171,7 @@ class SystemTtsEngine(private val ctx: Context) {
     suspend fun speak(text: String, lang: String) {
         val t = ensure()
         configure(t, lang)
-        val usage = when (Cfg.dubChannel(ctx)) {
-            1 -> android.media.AudioAttributes.USAGE_ALARM
-            2 -> android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION
-            else -> android.media.AudioAttributes.USAGE_MEDIA
-        }
+        val usage = Route.usage(ctx)
         t.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(usage)
             .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
         val done = CompletableDeferred<Boolean>(); val id = "s" + System.nanoTime()
@@ -200,11 +197,7 @@ class SystemTtsEngine(private val ctx: Context) {
         val t = ensure()
         configure(t, lang)
         t.setSpeechRate(rate)
-        val usage = when (Cfg.dubChannel(ctx)) {
-            1 -> android.media.AudioAttributes.USAGE_ALARM
-            2 -> android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION
-            else -> android.media.AudioAttributes.USAGE_MEDIA
-        }
+        val usage = Route.usage(ctx)
         t.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(usage)
             .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
         val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, (Cfg.dubVolPct(ctx) / 100f).coerceIn(0.05f, 1f)) }

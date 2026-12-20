@@ -667,6 +667,8 @@ class DubPlayer(private val ctx: android.content.Context) {
     private var rate = 0
     private var frames = 0L
     private var first = true
+    private var usedUsage = -1
+    private var devCb: android.media.AudioDeviceCallback? = null
 
     fun write(a: Audio) {
         if (first) {                                                      // diagnostics shown on the main screen
@@ -675,20 +677,20 @@ class DubPlayer(private val ctx: android.content.Context) {
             ctx.getSharedPreferences("b", android.content.Context.MODE_PRIVATE).edit().putString("dub_info",
                 "${a.src}, канал ${Cfg.dubChannel(ctx)}, ${a.rate} Гц, ${a.pcm.size * 1000 / a.rate / 1000.0} с, пик $peak из 32767").apply()
         }
+        if (track != null && usedUsage != Route.usage(ctx)) release()           // гарнитуру подключили/отключили: следующая фраза пойдёт на новый выход
         if (track == null || rate != a.rate) {
             release(); rate = a.rate
-            val usage = when (Cfg.dubChannel(ctx)) {
-                1 -> AudioAttributes.USAGE_ALARM
-                2 -> AudioAttributes.USAGE_VOICE_COMMUNICATION
-                else -> AudioAttributes.USAGE_MEDIA
-            }
+            val usage = Route.usage(ctx); usedUsage = usage
             track = AudioTrack.Builder()
                 .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(usage)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                 .setBufferSizeInBytes(rate * 2 * 8).setTransferMode(AudioTrack.MODE_STREAM).build()
-            track!!.setVolume(1f); track!!.play(); frames = 0
+            track!!.setVolume(1f)
+            runCatching { track!!.setPreferredDevice(Route.best(ctx)) }          // Bluetooth-гарнитура или наушники, если подключены
+            devCb = Route.watch(ctx) { runCatching { track?.setPreferredDevice(Route.best(ctx)) }; if (Route.best(ctx) != null) Duck.restore(ctx) }
+            track!!.play(); frames = 0
         }
         val g = Cfg.dubVolPct(ctx) / 100f                                  // live setting from the menus
         track!!.setVolume(g.coerceAtMost(1f))
@@ -705,11 +707,11 @@ class DubPlayer(private val ctx: android.content.Context) {
         val route = runCatching { t.routedDevice?.type }.getOrNull()
         val sp = ctx.getSharedPreferences("b", android.content.Context.MODE_PRIVATE)
         sp.edit().putString("dub_info", (sp.getString("dub_info", "") ?: "") +
-            ", вывод: устройство ${route ?: "?"}, медиа ${am.getStreamVolume(AudioManager.STREAM_MUSIC)}/${am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}, " +
+            ", вывод: ${Route.name(Route.best(ctx))} (тип ${route ?: "?"}), медиа ${am.getStreamVolume(AudioManager.STREAM_MUSIC)}/${am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}, " +
             "проиграно ${t.playbackHeadPosition}/$frames").apply()
         delay(60); release()
     }
-    fun release() { track?.let { runCatching { it.stop(); it.release() } }; track = null; first = true }
+    fun release() { Route.unwatch(ctx, devCb); devCb = null; track?.let { runCatching { it.stop(); it.release() } }; track = null; first = true }
 }
 
 /** Stereo 48 kHz -> mono 16 kHz (average channels, average every 3 frames). */

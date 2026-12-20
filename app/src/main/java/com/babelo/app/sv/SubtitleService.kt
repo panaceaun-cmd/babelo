@@ -473,8 +473,21 @@ class SubtitleService : Service() {
                         .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
                     .setBufferSizeInBytes(a.pcm.size * 2).setTransferMode(android.media.AudioTrack.MODE_STATIC).build()
                 at.write(a.pcm, 0, a.pcm.size); at.setVolume(prefs.getInt("vol", 100) / 100f)
+                runCatching { at.setPreferredDevice(com.babelo.app.Route.best(this)) }            // Bluetooth-гарнитура, если подключена
                 piperTrack = at; at.play()
-                while (gen == piperGen && at.playState == android.media.AudioTrack.PLAYSTATE_PLAYING && at.playbackHeadPosition < a.pcm.size) Thread.sleep(30)
+                // подсветка слов: границы слов по длине аудио (Piper не сообщает позиции слов)
+                val spans = Regex("\\S+").findAll(text).map { it.range.first to it.range.last + 1 }.toList()
+                val cum = DoubleArray(spans.size + 1)
+                spans.forEachIndexed { i, sp -> val w = text.substring(sp.first, sp.second); cum[i + 1] = cum[i] + w.length + 1 + (if (w.last() in ",;:.!?…") 3 else 0) }
+                var shown = -1
+                while (gen == piperGen && at.playState == android.media.AudioTrack.PLAYSTATE_PLAYING && at.playbackHeadPosition < a.pcm.size) {
+                    if (spans.isNotEmpty() && cum.last() > 0) {
+                        val frac = at.playbackHeadPosition.toDouble() / a.pcm.size
+                        var idx = 0; while (idx < spans.size - 1 && cum[idx + 1] / cum.last() <= frac) idx++
+                        if (idx != shown) { shown = idx; val sp = spans[idx]; main.post { if (id == curId) highlight(sp.first, sp.second) } }
+                    }
+                    Thread.sleep(25)
+                }
                 runCatching { at.stop() }; at.release()
             } catch (e: Exception) { LogStore.add("Piper: " + e.message) }
             main.post { utteranceDone(id) }

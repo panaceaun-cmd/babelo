@@ -12,6 +12,7 @@ object Duck {
     fun apply(ctx: Context) {
         val ch = Cfg.dubChannel(ctx)
         if (ch == 0) return                                   // media channel: same stream as the original, cannot be separated
+        if (Route.best(ctx) != null) return                   // гарнитура: перевод идёт как медиа, заглушать медиа нельзя — не будет слышно
         val am = ctx.getSystemService(AudioManager::class.java); val sp = Cfg.p(ctx)
         if (!sp.contains("muted_vol")) {
             sp.edit().putInt("muted_vol", am.getStreamVolume(AudioManager.STREAM_MUSIC)).commit()
