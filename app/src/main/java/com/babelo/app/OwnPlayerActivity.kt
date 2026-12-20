@@ -64,8 +64,21 @@ class OwnPlayerActivity : Activity() {
             setBackgroundColor(Color.BLACK)
             settings.javaScriptEnabled = true; settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
+            settings.userAgentString = "Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"   // without "; wv": YouTube does not refuse the window
+            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+            android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             webViewClient = object : WebViewClient() {
-                override fun onPageFinished(v: WebView, u: String?) { if (u != null && u.contains("/results?search_query")) pickFirst(0) }
+                override fun onPageFinished(v: WebView, u: String?) {
+                    AutoLink.info(this@OwnPlayerActivity, "окно: страница ${u?.take(70)}")
+                    if (u == null) return
+                    if (u.contains("consent.")) acceptConsent(0)                                    // EU cookie page of Google
+                    else if (u.contains("/results?search_query")) pickFirst(0)
+                    else if (u.contains("/watch")) checkVideo(0)
+                }
+                override fun onReceivedError(v: WebView, r: android.webkit.WebResourceRequest, e: android.webkit.WebResourceError) {
+                    if (r.isForMainFrame) AutoLink.info(this@OwnPlayerActivity, "окно: ошибка ${e.errorCode} ${e.description}")
+                }
             }; webChromeClient = WebChromeClient()
         }
         setContentView(FrameLayout(this).apply { addView(web, ViewGroup.LayoutParams(-1, -1)) })
@@ -108,6 +121,23 @@ class OwnPlayerActivity : Activity() {
             .setMessage("В YouTube: Поделиться → Копировать ссылку, потом вернитесь сюда — или выберите «Поделиться → Super Translation Panacea». Можно вставить ссылку здесь.")
             .setView(et).setPositiveButton("Открыть") { _, _ -> firstUrl(et.text.toString())?.let { load(it) } ?: finish() }
             .setNegativeButton("Отмена") { _, _ -> finish() }.setOnCancelListener { finish() }.show()
+    }
+
+    private fun acceptConsent(n: Int) {
+        if (n > 8 || isFinishing) return
+        js("var b=[].slice.call(document.querySelectorAll('button,[role=button]')).filter(function(x){return /accept all|aceptar todo|принять все|alle akzeptieren|tout accepter/i.test(x.innerText||x.getAttribute('aria-label')||'')})[0]; if(b){b.click();return 'ok'} return ''") { r ->
+            AutoLink.info(this, "окно: согласие cookies " + (if (r.contains("ok")) "принято" else "кнопка не найдена"))
+            if (!r.contains("ok")) web.postDelayed({ acceptConsent(n + 1) }, 600)
+        }
+    }
+
+    /** If no video appears on the watch page, say why in the diagnostics. */
+    private fun checkVideo(n: Int) {
+        if (n > 12 || isFinishing) return
+        js("var v=document.querySelector('video'); return v?('v:'+v.readyState+':'+v.videoWidth+'x'+v.videoHeight+':'+v.paused):''") { r ->
+            if (r.length < 4) web.postDelayed({ checkVideo(n + 1) }, 1000)
+            else if (n == 0 || n % 4 == 3) AutoLink.info(this, "окно: video $r")
+        }
     }
 
     /** The link was found by title: open the first search result (the video itself). */
