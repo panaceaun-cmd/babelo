@@ -190,6 +190,14 @@ class MainActivity : Activity() {
             })
             ctl.addView(small("■ Стоп", 4) { Toggle.stopNow(this@MainActivity) })
             root.addView(ctl)
+            root.addView(Button(this).apply {
+                text = "📋 Скопировать диагностику (отправьте в чат)"; isAllCaps = false; textSize = 13f
+                setOnClickListener {
+                    val txt = Diag.report(this@MainActivity)
+                    getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("diag", txt))
+                    Toast.makeText(this@MainActivity, "Диагностика скопирована — вставьте её в чат", Toast.LENGTH_LONG).show()
+                }
+            }, lp(6))
         }
     }
 
