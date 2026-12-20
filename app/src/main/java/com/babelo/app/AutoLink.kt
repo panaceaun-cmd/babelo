@@ -23,17 +23,48 @@ object AutoLink {
     fun fresh() = System.currentTimeMillis() - freshAt < 5 * 60_000
 
     /** Grab the link of the video that is in front RIGHT NOW (call it while the video app is still on screen), then done(). */
-    fun prefetch(ctx: Context, done: () -> Unit) {
+    fun prefetch(ctx: Context, delayMs: Long = 350, done: () -> Unit) {
+        info(ctx, "старт: служба=${GestureService.instance != null}")
+        // 1) the player of the phone often tells which video it plays (address / id in the metadata of its media session)
+        fromSession(ctx)?.let { u -> put(ctx, u); info(ctx, "ссылка из медиа-сессии: $u"); done(); return }
         val svc = GestureService.instance
         if (svc == null) { done(); return }
-        h.postDelayed({ run(ctx, svc, done) }, 350)
+        h.postDelayed({ run(ctx, svc, done) }, delayMs)
+    }
+
+    private fun put(ctx: Context, u: String) {
+        runCatching { ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("url", u)) }
+        freshAt = System.currentTimeMillis()
+    }
+
+    fun info(ctx: Context, s: String) {
+        val p = Cfg.p(ctx)
+        p.edit().putString("autolink_info", (p.getString("autolink_info", "") + "\n" + s).takeLast(900)).apply()
+    }
+
+    private val ID = Regex("""^[A-Za-z0-9_-]{11}$""")
+    private fun fromSession(ctx: Context): String? {
+        val c = runCatching { MediaBridge.session(ctx) }.getOrNull() ?: return null
+        val md = c.metadata ?: return null
+        val sb = StringBuilder("метаданные плеера ${c.packageName}:")
+        var found: String? = null
+        for (k in md.keySet()) {
+            val v = runCatching { md.getString(k) }.getOrNull() ?: continue
+            sb.append(" ").append(k.substringAfterLast('.')).append("=").append(v.take(60))
+            if (found == null) {
+                URLS.find(v)?.value?.let { if (it.contains("youtu") || it.startsWith("http")) found = (if (it.startsWith("http")) it else "https://$it") }
+                if (found == null && c.packageName?.contains("youtube") == true && ID.matches(v)) found = "https://www.youtube.com/watch?v=$v"
+            }
+        }
+        info(ctx, sb.toString())
+        return found
     }
 
     /** Take the link and open the video in our own window. */
     fun start(ctx: Context) {
         if (GestureService.instance == null)
             Toast.makeText(ctx, "Включите службу «Специальные возможности» (шаг 2) — тогда ссылка берётся сама. Пока вставьте ссылку.", Toast.LENGTH_LONG).show()
-        prefetch(ctx) { OwnPlayerActivity.open(ctx, null, fresh()) }
+        prefetch(ctx, 1100) { OwnPlayerActivity.open(ctx, null, fresh()) }
     }
 
     private fun walk(n: AccessibilityNodeInfo?, depth: Int = 0, f: (AccessibilityNodeInfo) -> Unit) {
@@ -71,17 +102,19 @@ object AutoLink {
     private fun run(ctx: Context, svc: GestureService, done: () -> Unit) {
         val root = svc.rootInActiveWindow
         val pkg = root?.packageName?.toString() ?: ""
+        info(ctx, "окно: ${if (root == null) "недоступно (служба не читает экран — выключите и включите её)" else pkg}")
         val cm = ctx.getSystemService(ClipboardManager::class.java)
         root?.let { r -> addressBar(r)?.let { u ->                                              // browser: the address is on screen
             runCatching { cm.setPrimaryClip(ClipData.newPlainText("url", u)) }; freshAt = System.currentTimeMillis(); done(); return } }
-        if (!pkg.contains("youtube")) { done(); return }
+        if (!pkg.contains("youtube")) { info(ctx, "адресная строка не найдена, это не YouTube"); done(); return }
         runCatching { cm.setPrimaryClip(ClipData.newPlainText("wait", "babelo-wait")) }         // an old link must not be taken for the new one
-        if (!clickByText(root, SHARE)) { done(); return }
+        if (!clickByText(root, SHARE)) { info(ctx, "кнопка «Поделиться» не найдена"); done(); return }
+        info(ctx, "нажато «Поделиться»")
         var tries = 0
         val poll = object : Runnable {
             override fun run() {
-                if (clickByText(svc.rootInActiveWindow, COPY)) { freshAt = System.currentTimeMillis(); h.postDelayed({ done() }, 700); return }
-                if (++tries < 10) h.postDelayed(this, 350) else done()
+                if (clickByText(svc.rootInActiveWindow, COPY)) { info(ctx, "нажато «Копировать ссылку»"); freshAt = System.currentTimeMillis(); h.postDelayed({ done() }, 700); return }
+                if (++tries < 10) h.postDelayed(this, 350) else { info(ctx, "«Копировать ссылку» не найдено (${svc.rootInActiveWindow?.packageName})"); done() }
             }
         }
         h.postDelayed(poll, 800)

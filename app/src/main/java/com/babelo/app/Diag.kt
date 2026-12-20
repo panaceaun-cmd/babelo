@@ -24,6 +24,7 @@ object Diag {
             append("озвучка: ${sp.getString("dub_info", "—")}\n")
             append("статистика: ${sp.getString("stats", "—")}\n")
             append("последняя фраза: ${sp.getString("last_phrase", "—")}\n")
+            append("автоматическая ссылка: ${sp.getString("autolink_info", "—")}\n")
             append("последняя ошибка: ${sp.getString("last_error", "—")}\n")
         }
     }

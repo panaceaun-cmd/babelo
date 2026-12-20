@@ -186,7 +186,8 @@ class MainActivity : Activity() {
             val ctl = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = lp(6) }
             ctl.addView(small("▶ Начать перевод", 1) {
                 if (!Settings.canDrawOverlays(this@MainActivity)) Toast.makeText(this@MainActivity, "Сначала разрешите «Поверх окон» на главной странице", Toast.LENGTH_LONG).show()
-                val own = Toggle.needsOwnPlayer(this@MainActivity); Toggle.begin(this@MainActivity); if (!own) moveTaskToBack(true)   // свернуть приложение: видео остаётся на экране
+                val own = Toggle.needsOwnPlayer(this@MainActivity); if (own && !AutoLink.fresh()) moveTaskToBack(true)   // back to the video app: the link is taken from it
+                Toggle.begin(this@MainActivity); if (!own) moveTaskToBack(true)   // свернуть приложение: видео остаётся на экране
             })
             ctl.addView(small("■ Стоп", 4) { Toggle.stopNow(this@MainActivity) })
             root.addView(ctl)
