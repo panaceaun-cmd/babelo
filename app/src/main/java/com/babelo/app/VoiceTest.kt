@@ -24,10 +24,17 @@ object VoiceTest {
             var raised = false
             if (old * 100 < max * 60) { runCatching { am.setStreamVolume(st, (max * 0.7).toInt().coerceAtLeast(1), 0); raised = true } }
             try {
-                val a = if (Engines.isSystemVoice(ctx, lang)) Engines.sysSynth(ctx, text, lang) else Engines.tts.synth(cleanTts(text), lang)
-                val dub = DubPlayer(ctx.applicationContext, ch)
-                dub.write(a); dub.finish(); dub.release()
-                report.append("${k + 1}) канал «$n»: ${a.src}, ${a.pcm.size * 10 / a.rate / 10.0} с, пик ${peakOf(a)}\\n".replace("\\n", "\n"))
+                if (Engines.isSystemVoice(ctx, lang)) {                       // exactly the path translation uses: the phone's engine plays by itself
+                    val prev = Cfg.dubChannel(ctx)
+                    Cfg.p(ctx).edit().putInt("dub_ch", ch).commit()
+                    try { Engines.speakSystem(ctx, text, lang) } finally { Cfg.p(ctx).edit().putInt("dub_ch", prev).commit() }
+                    report.append("${k + 1}) канал «$n»: системный голос произнёс фразу\n")
+                } else {
+                    val a = Engines.tts.synth(cleanTts(text), lang)
+                    val dub = DubPlayer(ctx.applicationContext, ch)
+                    dub.write(a); dub.finish(); dub.release()
+                    report.append("${k + 1}) канал «$n»: Piper, ${a.pcm.size * 10 / a.rate / 10.0} с, пик ${peakOf(a)}\n")
+                }
             } catch (e: Throwable) {
                 report.append("${k + 1}) канал «$n»: ошибка ${e.message}\n")
             } finally { if (raised) runCatching { am.setStreamVolume(st, old, 0) } }

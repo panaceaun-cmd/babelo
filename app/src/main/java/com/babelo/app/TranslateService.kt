@@ -380,7 +380,8 @@ class TranslateService : Service() {
     private fun startSync() {
         val p = playerRef
         if (p == null || !seekableRef || MediaBridge.position(p) == null) {
-            SubtitleOverlay.show(this, "Синхронный перевод: нужен доступ к уведомлениям и плеер с перемоткой (YouTube подходит). Откройте видео в окне программы: Поделиться → Super Translation Panacea", 7000, true)
+            SubtitleOverlay.show(this, "Открываю видео в окне программы…", 3000)
+            AutoLink.start(applicationContext)
             return
         }
         syncOn = true

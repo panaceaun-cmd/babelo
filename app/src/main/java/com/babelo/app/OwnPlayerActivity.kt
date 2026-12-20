@@ -127,7 +127,10 @@ class OwnPlayerActivity : Activity() {
                     if (ready && !autoStarted) {                            // the video is up: start continuous translation by itself
                         autoStarted = true
                         if (!playing) js("document.querySelector('video').play();")
-                        if (!TranslateService.running) Toggle.begin(this@OwnPlayerActivity, true)
+                        if (TranslateService.running) {                        // started earlier without a controllable player: restart on ours
+                            Toggle.stopNow(this@OwnPlayerActivity)
+                            h.postDelayed({ Toggle.begin(this@OwnPlayerActivity, true) }, 1500)
+                        } else Toggle.begin(this@OwnPlayerActivity, true)
                     }
                 }
             }
