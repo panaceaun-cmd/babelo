@@ -30,6 +30,14 @@ import kotlinx.coroutines.runBlocking
 class MainActivity : Activity() {
     private lateinit var p: SharedPreferences
     private lateinit var th: Theme.Colors
+    companion object {
+        @Volatile var wantPage: String? = null
+        /** Full Video Translation page of the app (Back / Settings / Start / Stop and all settings). */
+        fun openVt(c: android.content.Context) {
+            wantPage = "vt"
+            c.startActivity(Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
     private var page = "home"
     private var info: TextView? = null
     private var probe: TextToSpeech? = null
@@ -499,6 +507,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (!::p.isInitialized) return
+        wantPage?.let { wantPage = null; page = it; render(); return }
         if (flowIdx >= 0) flowNext()
         else if (!firstResume && page == "home") render()          // обновить галочки разрешений после возврата из настроек
         firstResume = false

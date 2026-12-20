@@ -33,7 +33,7 @@ object Toggle {
         if (quick && TranslateService.running) { stopNow(ctx); return }   // double press / double gesture = off
         if (TranslateService.running) {                                    // a direction is working: its own menu
             Launcher.hide(ctx)
-            if (MenuOverlay.isShown) MenuOverlay.hide(ctx) else MenuOverlay.show(ctx)
+            MenuOverlay.hide(ctx); MainActivity.openVt(ctx)
         } else if (com.babelo.app.sv.SubtitleService.active || com.babelo.app.sv.OverlayOcrService.active) {   // Subtitle Voice works: its own menu
             Launcher.hide(ctx); MenuOverlay.hide(ctx)
             ctx.startActivity(Intent(ctx, com.babelo.app.sv.SvActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
