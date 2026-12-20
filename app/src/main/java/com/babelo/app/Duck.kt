@@ -22,6 +22,10 @@ object Duck {
             val max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
             runCatching { am.setStreamVolume(AudioManager.STREAM_ALARM, max, 0) }   // level of the translation is set by gain (dub_vol %), the side buttons change it
         }
+        if (ch == 1) runCatching {                            // the level may have been changed meanwhile: translation must never stay silent
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+            if (am.getStreamVolume(AudioManager.STREAM_ALARM) < max) am.setStreamVolume(AudioManager.STREAM_ALARM, max, 0)
+        }
     }
 
     fun restore(ctx: Context) {

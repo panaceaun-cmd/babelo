@@ -1,0 +1,78 @@
+package com.babelo.app
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.WindowManager
+import android.widget.*
+
+/** Tap on the 🌐 button / gesture: panel with the 4 directions (same cards as on the home screen). */
+object Launcher {
+    private val h = Handler(Looper.getMainLooper())
+    private var v: android.view.View? = null
+    val isShown get() = v != null
+
+    fun show(c: Context) { h.post {
+        if (v != null) return@post
+        val ctx = c.applicationContext
+        val d = ctx.resources.displayMetrics.density
+        fun dp(x: Int) = (x * d).toInt()
+        val panel = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(10), dp(10), dp(12))
+            setBackgroundColor(Color.argb(240, 24, 24, 30))
+        }
+        val header = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        header.addView(ImageView(ctx).apply { setImageResource(R.drawable.babelo_banner); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(TextView(ctx).apply {
+            text = "✕"; textSize = 22f; setTextColor(Color.WHITE); setPadding(dp(14), dp(4), dp(4), dp(4)); setOnClickListener { hide(ctx) }
+        })
+        panel.addView(header)
+        fun cell(res: Int, name: String, soon: Boolean, a: () -> Unit) = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(3), dp(3), dp(3), dp(5))
+            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.rgb(40, 40, 50)); setStroke(dp(1), Color.rgb(90, 90, 110)) }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) }
+            addView(ImageView(ctx).apply { setImageResource(res); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER })
+            addView(TextView(ctx).apply {
+                text = if (soon) "$name · СКОРО" else name; textSize = 12f; gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(if (soon) Color.GRAY else Color.WHITE); setPadding(0, dp(3), 0, 0)
+            })
+            setOnClickListener { a() }
+        }
+        val soon = { Toast.makeText(ctx, "Это направление появится в следующих версиях", Toast.LENGTH_SHORT).show() }
+        val running = TranslateService.running
+        val vtAction = { hide(ctx); if (running) Toggle.stopNow(ctx) else Toggle.begin(ctx) }
+        val vtName = if (running) "Video Translation · идёт, нажмите — стоп" else "Video Translation"
+        panel.addView(LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL
+            addView(cell(R.drawable.card_tt, "Talking translator", true, soon))
+            addView(cell(R.drawable.card_vt, vtName, false, vtAction)) })
+        panel.addView(LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL
+            addView(cell(R.drawable.card_sv, "Subtitle Voice", false) {
+                hide(ctx); ctx.startActivity(Intent(ctx, com.babelo.app.sv.SvActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
+            addView(cell(R.drawable.card_st, "ScreenTranslator", true, soon)) })
+        panel.addView(TextView(ctx).apply {
+            text = "⚙ Все настройки"; textSize = 14f; gravity = Gravity.CENTER; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(10), 0, dp(4))
+            setOnClickListener { hide(ctx); ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        })
+        val lp = WindowManager.LayoutParams(dp(320), WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
+        panel.translationX = dp(320).toFloat()
+        try { ctx.getSystemService(WindowManager::class.java).addView(panel, lp) } catch (e: Exception) { return@post }
+        panel.animate().translationX(0f).setDuration(200).start()
+        v = panel
+    } }
+
+    fun hide(c: Context) { h.post {
+        val view = v ?: return@post
+        v = null
+        val wm = c.applicationContext.getSystemService(WindowManager::class.java)
+        view.animate().translationX(view.width.toFloat()).setDuration(180).withEndAction { runCatching { wm.removeView(view) } }.start()
+    } }
+}

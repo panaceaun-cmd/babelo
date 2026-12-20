@@ -181,6 +181,16 @@ class SystemTtsEngine(private val ctx: Context) {
 
     /** The phone's engine plays by itself (its own audio path) and we wait until it has finished. */
     suspend fun speak(text: String, lang: String) {
+        try { speakDirect(text, lang) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Throwable) {                                        // direct playback failed: new synthesizer + our own player
+            Cfg.p(ctx).edit().putString("dub_info", "прямой голос не сработал (${e.message}) — запасной путь через свой плеер").apply()
+            runCatching { tts?.shutdown() }; tts = null
+            playViaTrack(text, lang, null)
+        }
+    }
+
+    private suspend fun speakDirect(text: String, lang: String) {
         if (Route.best(ctx) != null) { playViaTrack(text, lang, null); return }
         val t = ensure()
         configure(t, lang)

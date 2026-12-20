@@ -30,10 +30,12 @@ object Toggle {
         val now = SystemClock.uptimeMillis()
         val quick = now - lastFire < windowMs
         lastFire = now
-        if (!TranslateService.running) { start(ctx); return }
-        if (quick) { stopNow(ctx); return }                         // double press / double gesture = off
-        if (MenuOverlay.isShown) MenuOverlay.hide(ctx) else MenuOverlay.show(ctx)
+        if (quick && TranslateService.running) { stopNow(ctx); return }   // double press / double gesture = off
+        if (Launcher.isShown) Launcher.hide(ctx) else Launcher.show(ctx)  // press = panel with the 4 directions
     }
+
+    /** Start Video Translation (called from the launcher card). */
+    fun begin(c: Context) = start(c.applicationContext)
 
     private fun start(c: Context) {
         val i = Intent(c, TranslateService::class.java).setAction(TranslateService.ACTION_START)
@@ -45,7 +47,7 @@ object Toggle {
     }
 
     fun stopNow(c: Context) {
-        MenuOverlay.hide(c)
+        MenuOverlay.hide(c); Launcher.hide(c)
         c.startService(Intent(c, TranslateService::class.java).setAction(TranslateService.ACTION_STOP))
     }
 
@@ -60,7 +62,7 @@ object FullClose {
     fun run(c: Context) {
         val ctx = c.applicationContext
         Cfg.p(ctx).edit().putBoolean("closed", true).commit()          // gesture and the 🌐 button stay off until Super Translation Panacea is opened again
-        MenuOverlay.hide(ctx)
+        MenuOverlay.hide(ctx); Launcher.hide(ctx)
         FloatingButton.hide(ctx)
         SubtitleOverlay.enabled = false; SubtitleOverlay.hide(ctx)
         if (TranslateService.running || TranslateService.armed)          // stops translation, capture permission, notification
