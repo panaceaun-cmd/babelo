@@ -11,7 +11,7 @@ import java.net.URL
 object ModelStore {
     private const val T = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/"
     data class Voice(val id: String, val label: String, val archive: String)
-    val WHISPER_SIZES = listOf("tiny", "base", "small")
+    val WHISPER_SIZES = listOf("tiny", "base", "small", "turbo")
     val VOICES: Map<String, List<Voice>> = mapOf(
         "ru" to listOf(
             Voice("ru_RU-denis-medium", "Денис (мужской)", "vits-piper-ru_RU-denis-medium"),

@@ -54,7 +54,8 @@ class MainActivity : Activity() {
         "Hrvatski" to "hr", "Català" to "ca", "Lietuvių" to "lt", "Latviešu" to "lv", "Slovenščina" to "sl",
         "Eesti" to "et", "فارسی" to "fa", "বাংলা" to "bn", "اردو" to "ur")
     private val whisperLabels = linkedMapOf("tiny — самая быстрая, грубее" to "tiny", "base — быстрая" to "base",
-        "small — точнее, но медленнее" to "small")
+        "small — точнее, но медленнее" to "small",
+        "large-v3-turbo — максимум точности (≈1 ГБ, нужен мощный телефон и Wi‑Fi)" to "turbo")
 
     // ---------- оформление ----------
     private fun dp(x: Int) = (x * resources.displayMetrics.density).toInt()
