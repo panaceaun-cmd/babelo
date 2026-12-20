@@ -138,6 +138,7 @@ class MainActivity : Activity() {
                 runOnUiThread { fillVoices() }
             }
         }
+        Thread { ModelStore.loadCatalog(applicationContext); runOnUiThread { if (page == "vt") fillVoices() } }.start()   // каталог голосов на все языки
         if (ModelStore.missing(this, Cfg.targetLang(this)).isNotEmpty()) autoDownload()      // первый запуск: модели сразу
     }
 
@@ -250,7 +251,7 @@ class MainActivity : Activity() {
         val labels = ArrayList<String>(); val ids = ArrayList<String>()
         labels += "Системный голос телефона (по умолчанию, надёжнее)"; ids += "sys"
         sysVoices.filter { it.locale.language == code }.forEach { labels += "Системный: " + it.name; ids += "sys:" + it.name }
-        (ModelStore.VOICES[code] ?: emptyList()).forEach { labels += "Piper (нейросеть, скачается сразу): " + it.label; ids += it.id }
+        (ModelStore.voicesFor(code)).forEach { labels += "Piper (нейросеть, скачается сразу): " + it.label; ids += it.id }
         voiceIds = ids
         sp.adapter = themedAdapter(labels)
         sp.setSelection(ids.indexOf(Cfg.voiceId(this, code) ?: ids[0]).coerceAtLeast(0))
@@ -286,7 +287,7 @@ class MainActivity : Activity() {
             if (p.getString("dst", "Русский") != targets[i]) {
                 p.edit().putString("dst", targets[i]).putString("dst_code", langs[targets[i]]).apply()
                 val code = langs[targets[i]]!!
-                if (Cfg.offline(this) && !p.contains("voice_$code")) ModelStore.VOICES[code]?.firstOrNull()?.let { p.edit().putString("voice_$code", it.id).apply() }
+                if (Cfg.offline(this) && !p.contains("voice_$code")) ModelStore.voicesFor(code).firstOrNull()?.let { p.edit().putString("voice_$code", it.id).apply() }
                 fillVoices(); autoDownload()
             }
         }
@@ -394,12 +395,12 @@ class MainActivity : Activity() {
         val parts = ArrayList<String>()
         if (!ModelStore.whisperReady(this) || size != Cfg.whisper(this)) parts += "• распознавание речи «" + Hardware.label(size) + "» (≈$mb МБ)"
         parts += "• языковые пакеты перевода (≈30 МБ на язык)"
-        ModelStore.VOICES[t]?.firstOrNull()?.let { parts += "• голос Piper «" + it.label + "» (≈60 МБ)" }
+        ModelStore.voicesFor(t).firstOrNull()?.let { parts += "• голос Piper «" + it.label + "» (≈60 МБ)" }
         android.app.AlertDialog.Builder(this).setTitle("Офлайн-режим")
             .setMessage("Офлайн-режим работает без интернета, но нужно скачать:\n" + parts.joinToString("\n") + "\n\n" + Hardware.text(rec) + "\n\nСкачать рекомендованные модели сейчас?")
             .setPositiveButton("Скачать") { _, _ ->
                 val e = p.edit().putBoolean("offline", true).putString("whisper", size)
-                ModelStore.VOICES[t]?.firstOrNull()?.let { v -> if (!p.contains("voice_$t")) e.putString("voice_$t", v.id) }
+                ModelStore.voicesFor(t).firstOrNull()?.let { v -> if (!p.contains("voice_$t")) e.putString("voice_$t", v.id) }
                 e.apply(); render(); autoDownload(whisper = true)
             }
             .setNegativeButton("Остаться онлайн") { _, _ -> sp.setSelection(0) }

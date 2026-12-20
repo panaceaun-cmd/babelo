@@ -25,8 +25,50 @@ object ModelStore {
             Voice("en_US-joe-medium", "Joe (мужской)", "vits-piper-en_US-joe-medium")))
 
     fun whisperFiles(size: String) = listOf("$size-encoder.int8.onnx", "$size-decoder.int8.onnx", "$size-tokens.txt")
+    // ---- каталог голосов Piper на все языки: список берём из релиза sherpa-onnx (кэш 7 дней), курируемые ru/en идут первыми ----
+    private val dyn = HashMap<String, List<Voice>>()
+    private fun qrank(id: String) = when { id.endsWith("-medium") -> 0; id.endsWith("-high") -> 1; id.endsWith("-low") -> 2; else -> 3 }
+    private fun parseCatalog(names: List<String>) {
+        val m = HashMap<String, MutableList<Voice>>()
+        for (n in names) {
+            if (!n.startsWith("vits-piper-")) continue
+            val id = n.removePrefix("vits-piper-"); val loc = id.substringBefore("-")
+            val lang = loc.substringBefore("_").lowercase()
+            if (lang.isEmpty() || id.any { it.code > 127 }) continue
+            val rest = id.removePrefix("$loc-")
+            m.getOrPut(lang) { ArrayList() } += Voice(id, rest.replace('-', ' ').replace('_', ' ') + " — " + loc, n)
+        }
+        synchronized(dyn) { dyn.clear(); m.forEach { (k, v) -> dyn[k] = v.sortedWith(compareBy({ qrank(it.id) }, { it.id })) } }
+    }
+    fun voicesFor(lang: String): List<Voice> {
+        val cur = VOICES[lang] ?: emptyList()
+        val extra = synchronized(dyn) { dyn[lang] } ?: emptyList()
+        return cur + extra.filter { v -> cur.none { it.id == v.id } }
+    }
+    /** Блокирующий вызов (фоновый поток). Читает кэш; если он старше 7 дней или его нет — обновляет из интернета. */
+    fun loadCatalog(c: Context) {
+        val f = File(root(c), "voices_catalog.txt")
+        runCatching { if (f.exists()) parseCatalog(f.readLines()) }
+        if (f.exists() && System.currentTimeMillis() - f.lastModified() < 7 * 86400000L) return
+        runCatching {
+            fun json(u: String): String {
+                val con = URL(u).openConnection() as HttpURLConnection
+                con.connectTimeout = 15000; con.readTimeout = 30000; con.setRequestProperty("User-Agent", "SuperTranslation")
+                return con.inputStream.bufferedReader().use { it.readText() }
+            }
+            val rid = org.json.JSONObject(json("https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/tags/tts-models")).getLong("id")
+            val names = ArrayList<String>()
+            for (page in 1..12) {
+                val a = org.json.JSONArray(json("https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/$rid/assets?per_page=100&page=$page"))
+                if (a.length() == 0) break
+                for (i in 0 until a.length()) { val n = a.getJSONObject(i).getString("name"); if (n.startsWith("vits-piper-") && n.endsWith(".tar.bz2")) names += n.removeSuffix(".tar.bz2") }
+            }
+            if (names.isNotEmpty()) { f.parentFile!!.mkdirs(); f.writeText(names.joinToString("\n")); parseCatalog(names) }
+        }
+    }
+
     fun voice(c: Context, lang: String): Voice {
-        val l = VOICES[lang] ?: VOICES["ru"]!!
+        val l = voicesFor(lang).ifEmpty { VOICES["ru"]!! }
         return l.firstOrNull { it.id == Cfg.voiceId(c, lang) } ?: l[0]
     }
     fun root(c: Context) = File(c.getExternalFilesDir(null), "models")
