@@ -607,7 +607,7 @@ class TranslateService : Service() {
             for (item in syncItems.sortedBy { it.start }) {                              // фразы, что ещё доделываются, берутся по мере готовности
                 if (item in spoken || pos < item.start - 250) continue
                 spoken.add(item)
-                if (pos <= item.end + 1500) {
+                if (pos <= item.end + 5000) {                                // a late phrase is still better than a lost one
                     shown = item
                     SubtitleOverlay.showSub(this, item.orig, item.text, "tr")
                     Engines.sayQueued(this, item.text, targetLang, rateFor(item))        // договаривается до конца, не перебивается

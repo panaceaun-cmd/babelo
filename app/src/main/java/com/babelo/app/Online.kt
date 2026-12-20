@@ -34,7 +34,10 @@ object Online {
         return c.inputStream.bufferedReader().use { it.readText() }
     }
 
-    fun stt(pcm: ShortArray, lang: String): String {
+    fun stt(pcm: ShortArray, lang: String): String = sttc(pcm, lang).first
+
+    /** Text and the recogniser's confidence (0 when it does not report one). */
+    fun sttc(pcm: ShortArray, lang: String): Pair<String, Double> {
         val code = STT[lang] ?: throw IOException("язык $lang не поддерживается онлайн-распознаванием")
         val bb = ByteBuffer.allocate(pcm.size * 2).order(ByteOrder.LITTLE_ENDIAN); pcm.forEach { bb.putShort(it) }
         val raw = post("https://www.google.com/speech-api/v2/recognize?client=chromium&lang=$code&key=$KEY&maxresults=1&pFilter=0",
@@ -42,22 +45,25 @@ object Online {
         for (line in raw.lines()) {
             val r = runCatching { JSONObject(line).optJSONArray("result") }.getOrNull() ?: continue
             for (i in 0 until r.length()) {
-                val t = r.getJSONObject(i).optJSONArray("alternative")?.optJSONObject(0)?.optString("transcript", "")
-                if (!t.isNullOrBlank()) return t.trim()
+                val a = r.getJSONObject(i).optJSONArray("alternative")?.optJSONObject(0)
+                val t = a?.optString("transcript", "")
+                if (!t.isNullOrBlank()) return t.trim() to (a.optDouble("confidence", 0.0))
             }
         }
-        return ""
+        return "" to 0.0
     }
 
+    /** «Авто»: the most likely languages are asked AT ONCE (no waiting one after another) and the answer with the best confidence wins. */
     fun transcribe(pcm: ShortArray, hint: String?): Pair<String, String> {
         if (hint != null) return stt(pcm, hint) to hint
-        val tried = ArrayList<String>()
-        for (c in listOf(last) + AUTO) {                       // язык «Авто»: последний удачный, потом частые
-            if (c in tried) continue
-            tried += c; if (tried.size > 4) break
-            val t = stt(pcm, c)
-            if (t.isNotEmpty()) { last = c; return t to c }
-        }
+        val cands = (listOf(last) + AUTO).distinct().take(4)
+        val res = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Double>>()
+        val th = cands.map { c -> Thread { runCatching { res[c] = sttc(pcm, c) } }.also { it.start() } }
+        th.forEach { it.join(20000) }
+        // confidence decides; without confidence the language of the previous phrase is preferred, then the longest text
+        val best = cands.filter { res[it]?.first?.isNotEmpty() == true }.maxWithOrNull(compareBy<String>(
+            { res[it]!!.second }, { if (it == last) 1 else 0 }, { res[it]!!.first.length }))
+        if (best != null) { last = best; return res[best]!!.first to best }
         return "" to last
     }
 

@@ -22,6 +22,8 @@ object Diag {
             append("служба спец. возможностей: ${GestureService.instance != null}; перевод идёт: ${TranslateService.running}\n")
             append("сохранено muted_vol=${sp.contains("muted_vol")} saved_alarm=${sp.contains("saved_alarm")}\n")
             append("озвучка: ${sp.getString("dub_info", "—")}\n")
+            append("статистика: ${sp.getString("stats", "—")}\n")
+            append("последняя фраза: ${sp.getString("last_phrase", "—")}\n")
             append("последняя ошибка: ${sp.getString("last_error", "—")}\n")
         }
     }
