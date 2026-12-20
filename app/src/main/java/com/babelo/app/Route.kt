@@ -27,7 +27,8 @@ object Route {
 
     /** Канал перевода. Выбранный канал сохраняется (оригинал в «медиа» глушится, перевод идёт отдельным потоком);
      *  с гарнитурой «связь» заменяется на «будильник», а звук направляется в гарнитуру (setPreferredDevice). */
-    fun usage(ctx: Context): Int = when (Cfg.dubChannel(ctx)) {
+    fun usage(ctx: Context): Int = usageFor(ctx, Cfg.dubChannel(ctx))
+    fun usageFor(ctx: Context, ch: Int): Int = when (ch) {
         1 -> AudioAttributes.USAGE_ALARM
         2 -> if (best(ctx) != null) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_VOICE_COMMUNICATION
         else -> AudioAttributes.USAGE_MEDIA

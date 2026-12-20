@@ -1,7 +1,8 @@
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
   android:canRequestTouchExplorationMode="true"
   android:canRequestFilterKeyEvents="true"
-  android:accessibilityFlags="flagRequestFilterKeyEvents"
+  android:canRetrieveWindowContent="true"
+  android:accessibilityFlags="flagRequestFilterKeyEvents|flagReportViewIds"
   android:accessibilityEventTypes="typeWindowStateChanged"
   android:accessibilityFeedbackType="feedbackGeneric"
   android:description="@string/app_name"/>

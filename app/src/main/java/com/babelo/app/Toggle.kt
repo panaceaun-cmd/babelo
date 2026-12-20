@@ -31,7 +31,13 @@ object Toggle {
         val quick = now - lastFire < windowMs
         lastFire = now
         if (quick && TranslateService.running) { stopNow(ctx); return }   // double press / double gesture = off
-        if (Launcher.isShown) Launcher.hide(ctx) else Launcher.show(ctx)  // press = panel with the 4 directions
+        if (TranslateService.running) {                                    // a direction is working: its own menu
+            Launcher.hide(ctx)
+            if (MenuOverlay.isShown) MenuOverlay.hide(ctx) else MenuOverlay.show(ctx)
+        } else {                                                           // nothing is happening: the menu of the 4 directions
+            MenuOverlay.hide(ctx)
+            if (Launcher.isShown) Launcher.hide(ctx) else Launcher.show(ctx)
+        }
     }
 
     /** Start Video Translation (called from the launcher card). */
@@ -39,7 +45,7 @@ object Toggle {
     fun needsOwnPlayer(ctx: Context) = Cfg.mode(ctx) == "continuous" && !MediaBridge.canSeek(MediaBridge.session(ctx))
     fun begin(c: Context, direct: Boolean = false) {
         val ctx = c.applicationContext
-        if (!direct && needsOwnPlayer(ctx)) { OwnPlayerActivity.open(ctx); return }
+        if (!direct && needsOwnPlayer(ctx)) { AutoLink.start(ctx); return }
         start(ctx)
     }
 

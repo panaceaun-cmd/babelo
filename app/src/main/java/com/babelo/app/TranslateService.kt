@@ -662,7 +662,8 @@ class TranslateService : Service() {
 }
 
 /** Streams dubbing audio at its native sample rate and waits until it has really finished playing. */
-class DubPlayer(private val ctx: android.content.Context) {
+class DubPlayer(private val ctx: android.content.Context, private val forceCh: Int? = null) {
+    private fun usageNow() = if (forceCh != null) Route.usageFor(ctx, forceCh) else Route.usage(ctx)
     private var track: AudioTrack? = null
     private var rate = 0
     private var frames = 0L
@@ -677,10 +678,10 @@ class DubPlayer(private val ctx: android.content.Context) {
             ctx.getSharedPreferences("b", android.content.Context.MODE_PRIVATE).edit().putString("dub_info",
                 "${a.src}, канал ${Cfg.dubChannel(ctx)}, ${a.rate} Гц, ${a.pcm.size * 1000 / a.rate / 1000.0} с, пик $peak из 32767").apply()
         }
-        if (track != null && usedUsage != Route.usage(ctx)) release()           // гарнитуру подключили/отключили: следующая фраза пойдёт на новый выход
+        if (track != null && usedUsage != usageNow()) release()           // гарнитуру подключили/отключили: следующая фраза пойдёт на новый выход
         if (track == null || rate != a.rate) {
             release(); rate = a.rate
-            val usage = Route.usage(ctx); usedUsage = usage
+            val usage = usageNow(); usedUsage = usage
             track = AudioTrack.Builder()
                 .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())

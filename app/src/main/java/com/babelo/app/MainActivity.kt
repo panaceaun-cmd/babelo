@@ -368,7 +368,14 @@ class MainActivity : Activity() {
             Thread {
                 val msg = try { runBlocking { VoiceTest.run(applicationContext, t) } }
                           catch (e: Throwable) { "Ошибка: ${e.javaClass.simpleName}: ${e.message}" }
-                dlText = msg; runOnUiThread { showDl() }
+                dlText = msg; runOnUiThread {
+                    showDl()
+                    if (!msg.startsWith("Ошибка")) android.app.AlertDialog.Builder(this).setTitle("Какой канал вы услышали?")
+                        .setItems(arrayOf("Будильник (оригинал заглушается)", "Связь", "Медиа (оригинал будет слышно)", "Ничего не слышно")) { _, i ->
+                            if (i < 3) { p.edit().putInt("dub_ch", intArrayOf(1, 2, 0)[i]).apply(); Toast.makeText(this, "Канал перевода сохранён", Toast.LENGTH_SHORT).show() }
+                            else Toast.makeText(this, "Поднимите громкость мультимедиа кнопками, отключите «Не беспокоить» и повторите", Toast.LENGTH_LONG).show()
+                        }.show()
+                }
             }.start()
         })
         d.addView(btn("4. Разрешить захват звука и показать кнопку", 0) {

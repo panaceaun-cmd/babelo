@@ -57,6 +57,15 @@ object MenuOverlay {
             setOnClickListener { hide(ctx) }
         })
         panel.addView(header)
+        val top = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        fun small(t: String, style: Int, f: () -> Unit) = Button(ctx).apply {
+            text = t; isAllCaps = false; textSize = 13f; setOnClickListener { f() }; Pill.style(this, style)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { topMargin = dp(8); marginEnd = dp(4) }
+        }
+        top.addView(small("◀ Назад", 5) { hide(ctx); Launcher.show(ctx) })
+        top.addView(small("▶ Начать перевод", 1) { hide(ctx); Toggle.begin(ctx) })
+        top.addView(small("■ Стоп", 4) { Toggle.stopNow(ctx) })
+        panel.addView(top)
         val modeNames = listOf("Режим: непрерывный (подгрузка, потом только перевод)",
             "Режим: прерывистый (оригинал, потом тот же отрывок с переводом)")
         val modeKeys = listOf("continuous", "interrupted")

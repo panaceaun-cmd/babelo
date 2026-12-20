@@ -48,8 +48,8 @@ object Launcher {
         }
         val soon = { Toast.makeText(ctx, "Это направление появится в следующих версиях", Toast.LENGTH_SHORT).show() }
         val running = TranslateService.running
-        val vtAction = { hide(ctx); if (running) Toggle.stopNow(ctx) else Toggle.begin(ctx) }
-        val vtName = if (running) "Video Translation · идёт, нажмите — стоп" else "Video Translation"
+        val vtAction = { hide(ctx); MenuOverlay.show(ctx) }
+        val vtName = if (running) "Video Translation · идёт" else "Video Translation"
         panel.addView(LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL
             addView(cell(R.drawable.card_tt, "Talking translator", true, soon))
             addView(cell(R.drawable.card_vt, vtName, false, vtAction)) })
