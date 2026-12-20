@@ -216,6 +216,13 @@ class MainActivity : Activity() {
             addView(cell(R.drawable.card_st, "ScreenTranslator", true, soon)) })
         root.addView(grid)
 
+        val mc = card(root, "Режим перевода (для всех направлений)")
+        val modeHome = spinnerOf(listOf("Онлайн — ничего скачивать не нужно (по умолчанию)", "Офлайн — работает без интернета (общая база моделей и голосов)"),
+            if (Cfg.offline(this)) 1 else 0)
+        mc.addView(modeHome)
+        mc.addView(txt("Один выбор действует и для Video Translation, и для Subtitle Voice. Офлайн: модели и голоса скачиваются один раз и используются обеими программами.", 12.5f, th.dim, false, 6))
+        modeHome.onPick { i -> if ((i == 1) != Cfg.offline(this)) switchMode(i == 1, modeHome) }
+
         val c = card(root, "Разрешения (один раз)")
         val names = listOf("1. Поверх других окон", "2. Специальные возможности (жест)", "3. Доступ к уведомлениям (плеер)")
         for (i in 0..2) {
@@ -270,6 +277,14 @@ class MainActivity : Activity() {
         val l = card(root, "Video Translation — перевод видео")
         l.addView(txt("Язык оригинала", 13f, th.dim, false, 10))
         val src = spinnerOf(names, names.indexOf(p.getString("src", "Авто"))); l.addView(src)
+        val srcHint = txt("", 12.5f, th.warn, false, 6); l.addView(srcHint)
+        fun updHint() {
+            srcHint.visibility = if (Cfg.offline(this)) View.GONE else View.VISIBLE
+            srcHint.text = if (p.getString("src", "Авто") == "Авто")
+                "Совет: в онлайне «Авто» медленнее и чаще ошибается (Google не определяет язык речи, приложение перебирает до 4 языков). При ручном выборе языка оригинала перевод быстрее и с меньшим числом ошибок."
+            else "✓ Язык оригинала выбран вручную: перевод быстрее и точнее."
+        }
+        updHint()
         l.addView(txt("Перевод на", 13f, th.dim, false, 10))
         val dst = spinnerOf(targets, targets.indexOf(p.getString("dst", "Русский"))); l.addView(dst)
         l.addView(txt("Голос озвучки", 13f, th.dim, false, 10))
@@ -280,7 +295,7 @@ class MainActivity : Activity() {
         src.onPick { i ->
             if (p.getString("src", "Авто") != names[i]) {
                 p.edit().putString("src", names[i]).also { e -> langs[names[i]]?.let { e.putString("src_code", it) } ?: e.remove("src_code") }.apply()
-                autoDownload()
+                updHint(); autoDownload()
             }
         }
         dst.onPick { i ->

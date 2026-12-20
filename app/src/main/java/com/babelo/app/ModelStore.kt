@@ -81,6 +81,7 @@ object ModelStore {
         File(voiceDir(c, l), "model.onnx").exists() && File(root(c), "espeak-ng-data").exists()
     fun isSystemVoice(c: Context, lang: String) = Cfg.voiceId(c, lang)?.startsWith("sys") == true
     fun whisperReady(c: Context) = whisperOk(c)
+    fun voiceReady(c: Context, lang: String) = voiceOk(c, lang)
     /** whisper: нужна ли модель распознавания (в онлайн-режиме не нужна, пока её не выбрали вручную). */
     fun missing(c: Context, lang: String, whisper: Boolean = Cfg.offline(c)) = buildList {
         if (whisper && !whisperOk(c)) add("whisper"); if (!isSystemVoice(c, lang) && !voiceOk(c, lang)) add("voice_$lang")

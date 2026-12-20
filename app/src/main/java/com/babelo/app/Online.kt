@@ -71,12 +71,31 @@ object Online {
     }
 }
 
-class OnlineStt : Stt {
-    override suspend fun transcribe(pcm: ShortArray, rate: Int, hint: String?): Pair<String, String> =
-        withContext(Dispatchers.IO) { Online.transcribe(pcm, hint) }
+/** Онлайн; если интернет не отвечает, а модели скачаны — работает локально (минуту, потом снова пробует онлайн). */
+class FallbackStt(private val ctx: android.content.Context) : Stt {
+    @Volatile private var localUntil = 0L
+    override suspend fun transcribe(pcm: ShortArray, rate: Int, hint: String?): Pair<String, String> {
+        val canLocal = ModelStore.whisperReady(ctx)
+        if (!canLocal || System.currentTimeMillis() >= localUntil) {
+            try { return withContext(Dispatchers.IO) { Online.transcribe(pcm, hint) } }
+            catch (e: Exception) { if (!canLocal) throw e; localUntil = System.currentTimeMillis() + 60000 }
+        }
+        return Engines.localStt(ctx).transcribe(pcm, rate, hint)
+    }
 }
 
-class OnlineTranslator : Translator {
-    override suspend fun translate(text: String, from: String, to: String): String =
-        withContext(Dispatchers.IO) { if (from == to) text else Online.translate(text, from, to) }
+class FallbackTranslator(private val ctx: android.content.Context) : Translator {
+    @Volatile private var localUntil = 0L
+    override suspend fun translate(text: String, from: String, to: String): String {
+        if (from == to) return text
+        if (System.currentTimeMillis() >= localUntil) {
+            try { return withContext(Dispatchers.IO) { Online.translate(text, from, to) } }
+            catch (e: Exception) {
+                val r = try { Engines.localTranslator().translate(text, from, to) } catch (_: Exception) { throw e }
+                localUntil = System.currentTimeMillis() + 60000
+                return r
+            }
+        }
+        return try { Engines.localTranslator().translate(text, from, to) } catch (e: Exception) { localUntil = 0; throw e }
+    }
 }

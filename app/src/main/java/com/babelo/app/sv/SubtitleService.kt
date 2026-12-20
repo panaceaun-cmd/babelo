@@ -72,6 +72,9 @@ class SubtitleService : Service() {
     private var candCount = 0
     private var last = ""
     private var ttsLang = "ru"
+    private var wantTrans = false                    // нужен ли перевод (онлайн — Google, офлайн — ML Kit)
+    @Volatile private var piperTrack: android.media.AudioTrack? = null
+    @Volatile private var piperGen = 0
     private var sw = 0
     private var sh = 0
     private lateinit var wm: WindowManager
@@ -137,7 +140,9 @@ class SubtitleService : Service() {
         this.speakCode = speakCode
         tts = makeTts(speakCode, true) { ttsReady = true }
         if (ocr.code != speakCode) ttsA = makeTts(ocr.code, false) { ttsAReady = true } else ttsA = null
+        wantTrans = wantTr
         if (wantTr) setupTranslator(ocr.code, ttsLang)
+        if (com.babelo.app.Cfg.offline(this)) prepareOfflineVoices(setOf(speakCode, ocr.code))
         main.post { addPanel(); addChip(); lagLoop() }
 
         worker!!.post {
@@ -202,8 +207,40 @@ class SubtitleService : Service() {
         ServiceCompat.startForeground(this, 1, n, type)
     }
 
+    /** Офлайн-режим: общая с Video Translation база. Голоса Piper для языков озвучки выбираем и скачиваем сами. */
+    private fun prepareOfflineVoices(langs: Set<String>) {
+        Thread {
+            try {
+                com.babelo.app.ModelStore.loadCatalog(applicationContext)
+                val bp = com.babelo.app.Cfg.p(this)
+                for (l in langs) {
+                    if (!bp.contains("voice_$l")) com.babelo.app.ModelStore.voicesFor(l).firstOrNull()?.let { bp.edit().putString("voice_$l", it.id).apply() }
+                    if (!com.babelo.app.ModelStore.isSystemVoice(this, l) && !com.babelo.app.ModelStore.voiceReady(this, l)) {
+                        toast("Скачиваю голос для языка $l (один раз)…")
+                        com.babelo.app.ModelStore.download(applicationContext, l, false) { _, _ -> }
+                        toast("Голос $l готов")
+                    }
+                }
+            } catch (e: Exception) { toast("Голос не скачан: " + (e.message ?: "")) }
+        }.start()
+    }
+
     private fun setupTranslator(src: String, dst: String) {
         val s = TranslateLanguage.fromLanguageTag(src); val d = TranslateLanguage.fromLanguageTag(dst)
+        if (!com.babelo.app.Cfg.offline(this)) {                // онлайн: языковые пакеты не качаем; если уже стоят — это запасной вариант
+            if (s != null && d != null) {
+                val mm = com.google.mlkit.common.model.RemoteModelManager.getInstance()
+                mm.isModelDownloaded(com.google.mlkit.nl.translate.TranslateRemoteModel.Builder(s).build()).addOnSuccessListener { a ->
+                    mm.isModelDownloaded(com.google.mlkit.nl.translate.TranslateRemoteModel.Builder(d).build()).addOnSuccessListener { b ->
+                        if (a && b) {
+                            translator = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(s).setTargetLanguage(d).build())
+                            translatorReady = true
+                        }
+                    }
+                }
+            }
+            return
+        }
         if (s == null || d == null) { toast(getString(R.string.tr_unsupported)); return }
         val t = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(s).setTargetLanguage(d).build())
         translator = t
@@ -328,21 +365,34 @@ class SubtitleService : Service() {
         }
     }
 
+    /** Один перевод: онлайн (Google) — запасной вариант ML Kit, если пакеты скачаны; офлайн — ML Kit. */
+    private fun trOne(text: String, ok: (String) -> Unit, fail: () -> Unit) {
+        val local = {
+            val t = translator
+            if (t != null && translatorReady) t.translate(text).addOnSuccessListener { ok(it) }.addOnFailureListener { fail() } else fail()
+        }
+        if (com.babelo.app.Cfg.offline(this)) { local(); return }
+        Thread {
+            val r = runCatching { com.babelo.app.Online.translate(text, ocrCode, ttsLang) }.getOrNull()
+            main.post { if (!r.isNullOrBlank()) ok(r) else local() }
+        }.start()
+    }
+
     private fun say(text: String) {
         val mode = curMode()
-        val t = translator
-        if (t == null || !translatorReady || mode == "orig") { done(text, null, mode, null, null); return }
+        if (!wantTrans || mode == "orig") { done(text, null, mode, null, null); return }
+        if (com.babelo.app.Cfg.offline(this) && (translator == null || !translatorReady)) { done(text, null, mode, null, null); return }
         if (mode == "word" || mode == "phrase" || mode == "sent") {
             val units = splitUnits(text, mode).take(60)
             if (units.isEmpty()) { done(text, null, mode, null, null); return }
             val res = arrayOfNulls<String>(units.size)
             val left = java.util.concurrent.atomic.AtomicInteger(units.size)
             units.forEachIndexed { i, u ->
-                t.translate(u).addOnSuccessListener { res[i] = it }.addOnFailureListener { res[i] = u }
-                    .addOnCompleteListener { if (left.decrementAndGet() == 0) done(text, null, mode, units, res.map { it ?: "" }) }
+                trOne(u, { res[i] = it; if (left.decrementAndGet() == 0) done(text, null, mode, units, res.map { it ?: "" }) },
+                         { res[i] = u; if (left.decrementAndGet() == 0) done(text, null, mode, units, res.map { it ?: "" }) })
             }
         } else {
-            t.translate(text).addOnSuccessListener { done(text, it, mode, null, null) }.addOnFailureListener { done(text, null, mode, null, null) }
+            trOne(text, { done(text, it, mode, null, null) }, { done(text, null, mode, null, null) })
         }
     }
 
@@ -380,7 +430,7 @@ class SubtitleService : Service() {
     private fun enqueue(items: List<Item>) {
         if (prefs.getBoolean("interrupt", true)) {
             q.clear()
-            if (cur != null) { try { tts?.stop(); ttsA?.stop() } catch (_: Exception) {}; cur = null; curId = "" }
+            if (cur != null) { try { tts?.stop(); ttsA?.stop(); stopPiper() } catch (_: Exception) {}; cur = null; curId = "" }
         }
         q.addAll(items)
         if (cur == null) playNext()
@@ -395,14 +445,42 @@ class SubtitleService : Service() {
                 if (textGone) hideOverlay()
                 return
             }
-            val e = engine(item.orig) ?: continue
+            val lang = if (item.orig) ocrCode else speakCode
+            val piper = com.babelo.app.Cfg.offline(this) && !com.babelo.app.ModelStore.isSystemVoice(this, lang) && com.babelo.app.ModelStore.voiceReady(this, lang)
+            val e = engine(item.orig)
+            if (e == null && !piper) continue
             cur = item; uttN++; curId = "sv$uttN"; curStart = System.currentTimeMillis()
             if (item.plate != null) showTranslation(item.plate, item.below) else trText = ""
+            if (piper) { speakPiper(item.text, lang, curId); return }
             val b = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, prefs.getInt("vol", 100) / 100f) }
-            e.speak(item.text, TextToSpeech.QUEUE_FLUSH, b, curId)
+            e!!.speak(item.text, TextToSpeech.QUEUE_FLUSH, b, curId)
             return
         }
     }
+
+    /** Нейроголос Piper из общей базы моделей: озвучка на телефоне без интернета. */
+    private fun speakPiper(text: String, lang: String, id: String) {
+        val gen = ++piperGen
+        Thread {
+            try {
+                com.babelo.app.Engines.initTts(applicationContext)
+                val a = kotlinx.coroutines.runBlocking { com.babelo.app.Engines.tts.synth(com.babelo.app.cleanTts(text), lang) }
+                if (gen != piperGen || a.pcm.isEmpty()) { main.post { utteranceDone(id) }; return@Thread }
+                val at = android.media.AudioTrack.Builder()
+                    .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    .setAudioFormat(android.media.AudioFormat.Builder().setSampleRate(a.rate).setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setBufferSizeInBytes(a.pcm.size * 2).setTransferMode(android.media.AudioTrack.MODE_STATIC).build()
+                at.write(a.pcm, 0, a.pcm.size); at.setVolume(prefs.getInt("vol", 100) / 100f)
+                piperTrack = at; at.play()
+                while (gen == piperGen && at.playState == android.media.AudioTrack.PLAYSTATE_PLAYING && at.playbackHeadPosition < a.pcm.size) Thread.sleep(30)
+                runCatching { at.stop() }; at.release()
+            } catch (e: Exception) { LogStore.add("Piper: " + e.message) }
+            main.post { utteranceDone(id) }
+        }.start()
+    }
+    private fun stopPiper() { piperGen++; runCatching { piperTrack?.stop() } }
 
     private fun utteranceDone(id: String?) {
         if (id != curId) return
@@ -664,7 +742,7 @@ class SubtitleService : Service() {
                 paused = !paused
                 dot?.setBase(if (paused) DOT_ORANGE else DOT_GREEN)
                 b.text = if (paused) "▶" else "⏸"
-                if (paused) { q.clear(); cur = null; curId = ""; try { tts?.stop(); ttsA?.stop() } catch (_: Exception) {} }
+                if (paused) { q.clear(); cur = null; curId = ""; try { tts?.stop(); ttsA?.stop(); stopPiper() } catch (_: Exception) {} }
                 toast(getString(if (paused) R.string.paused_msg else R.string.resumed_msg))
             })
             col.addView(btn("📍") { showAreaMenu() })

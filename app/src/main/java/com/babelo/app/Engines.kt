@@ -51,11 +51,21 @@ object Engines {
             if (mlkit == null) mlkit = MlKitTranslator()
             translator = mlkit!!
         } else {                                              // онлайн: тяжёлые модели в память не грузим
-            sttObj?.release(); sttObj = null; sttKey = null
-            stt = OnlineStt(); translator = OnlineTranslator()
+            stt = FallbackStt(app); translator = FallbackTranslator(app)     // онлайн; если нет ответа — локальные модели (если скачаны)
         }
         initTts(app)
     }
+
+    /** Локальные модели для запасного варианта (создаются только когда понадобились). */
+    @Synchronized fun localStt(app: Context): Stt {
+        val size = Cfg.whisper(app); val key = "$size/${Cfg.threads(app)}"
+        if (sttKey != key || sttObj == null) {
+            sttObj?.release(); sttObj = null; sttKey = null
+            sttObj = SherpaStt(File(ModelStore.root(app), "whisper"), size, Cfg.threads(app)); sttKey = key
+        }
+        return sttObj!!
+    }
+    @Synchronized fun localTranslator(): Translator { if (mlkit == null) mlkit = MlKitTranslator(); return mlkit!! }
 
     fun isSystemVoice(ctx: Context, lang: String) = Cfg.voiceId(ctx, lang)?.startsWith("sys") == true
     suspend fun speakSystem(ctx: Context, text: String, lang: String) { initTts(ctx); sys!!.speak(text, lang) }
