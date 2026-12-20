@@ -19,13 +19,21 @@ object AutoLink {
         "Copier le lien", "Copia link", "Копировать", "Copy", "Copiar")
     private val URLS = Regex("""(?:https?://)?[\w-]+(?:\.[\w-]+)+/[^\s]{4,}""")
 
-    fun start(ctx: Context) {
+    @Volatile var freshAt = 0L
+    fun fresh() = System.currentTimeMillis() - freshAt < 5 * 60_000
+
+    /** Grab the link of the video that is in front RIGHT NOW (call it while the video app is still on screen), then done(). */
+    fun prefetch(ctx: Context, done: () -> Unit) {
         val svc = GestureService.instance
-        if (svc == null) {
+        if (svc == null) { done(); return }
+        h.postDelayed({ run(ctx, svc, done) }, 350)
+    }
+
+    /** Take the link and open the video in our own window. */
+    fun start(ctx: Context) {
+        if (GestureService.instance == null)
             Toast.makeText(ctx, "Включите службу «Специальные возможности» (шаг 2) — тогда ссылка берётся сама. Пока вставьте ссылку.", Toast.LENGTH_LONG).show()
-            OwnPlayerActivity.open(ctx); return
-        }
-        h.postDelayed({ run(ctx, svc) }, 700)                      // the menu has folded away, the video app is in front again
+        prefetch(ctx) { OwnPlayerActivity.open(ctx, null, fresh()) }
     }
 
     private fun walk(n: AccessibilityNodeInfo?, depth: Int = 0, f: (AccessibilityNodeInfo) -> Unit) {
@@ -60,18 +68,20 @@ object AutoLink {
         return false
     }
 
-    private fun run(ctx: Context, svc: GestureService) {
+    private fun run(ctx: Context, svc: GestureService, done: () -> Unit) {
         val root = svc.rootInActiveWindow
         val pkg = root?.packageName?.toString() ?: ""
-        root?.let { r -> addressBar(r)?.let { OwnPlayerActivity.open(ctx, it); return } }       // browser: the address is on screen
         val cm = ctx.getSystemService(ClipboardManager::class.java)
+        root?.let { r -> addressBar(r)?.let { u ->                                              // browser: the address is on screen
+            runCatching { cm.setPrimaryClip(ClipData.newPlainText("url", u)) }; freshAt = System.currentTimeMillis(); done(); return } }
+        if (!pkg.contains("youtube")) { done(); return }
         runCatching { cm.setPrimaryClip(ClipData.newPlainText("wait", "babelo-wait")) }         // an old link must not be taken for the new one
-        if (!pkg.contains("youtube") || !clickByText(root, SHARE)) { OwnPlayerActivity.open(ctx); return }
+        if (!clickByText(root, SHARE)) { done(); return }
         var tries = 0
         val poll = object : Runnable {
             override fun run() {
-                if (clickByText(svc.rootInActiveWindow, COPY)) { h.postDelayed({ OwnPlayerActivity.open(ctx) }, 700); return }
-                if (++tries < 10) h.postDelayed(this, 350) else OwnPlayerActivity.open(ctx)
+                if (clickByText(svc.rootInActiveWindow, COPY)) { freshAt = System.currentTimeMillis(); h.postDelayed({ done() }, 700); return }
+                if (++tries < 10) h.postDelayed(this, 350) else done()
             }
         }
         h.postDelayed(poll, 800)

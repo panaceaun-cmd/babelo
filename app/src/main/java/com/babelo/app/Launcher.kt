@@ -48,7 +48,9 @@ object Launcher {
         }
         val soon = { Toast.makeText(ctx, "Это направление появится в следующих версиях", Toast.LENGTH_SHORT).show() }
         val running = TranslateService.running
-        val vtAction = { hide(ctx); MainActivity.openVt(ctx) }
+        val vtAction = { hide(ctx)
+            // the video app is still in front: take the link of its video now, then open the page of Video Translation
+            if (!TranslateService.running && Cfg.mode(ctx) == "continuous") AutoLink.prefetch(ctx) { MainActivity.openVt(ctx) } else MainActivity.openVt(ctx) }
         val vtName = if (running) "Video Translation · идёт" else "Video Translation"
         panel.addView(LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL
             addView(cell(R.drawable.card_tt, "Talking translator", true, soon))

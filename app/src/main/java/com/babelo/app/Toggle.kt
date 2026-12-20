@@ -52,7 +52,7 @@ object Toggle {
     }
     fun begin(c: Context, direct: Boolean = false) {
         val ctx = c.applicationContext
-        if (!direct && needsOwnPlayer(ctx)) { AutoLink.start(ctx); return }
+        if (!direct && needsOwnPlayer(ctx)) { if (AutoLink.fresh()) OwnPlayerActivity.open(ctx, null, true) else AutoLink.start(ctx); return }
         start(ctx)
     }
 

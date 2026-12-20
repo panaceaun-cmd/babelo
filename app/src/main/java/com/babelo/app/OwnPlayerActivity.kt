@@ -45,8 +45,8 @@ class OwnPlayerActivity : Activity() {
                 else -> u
             }
         }
-        fun open(c: Context, url: String? = null) =
-            c.startActivity(Intent(c, OwnPlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply { if (url != null) putExtra("url", url) })
+        fun open(c: Context, url: String? = null, fresh: Boolean = false) =
+            c.startActivity(Intent(c, OwnPlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply { if (url != null) putExtra("url", url); putExtra("fresh", fresh) })
     }
 
     private lateinit var web: WebView
@@ -86,7 +86,7 @@ class OwnPlayerActivity : Activity() {
     }
 
     private fun load(u: String) {
-        loaded = true; autoStarted = false
+        loaded = true; autoStarted = false; AutoLink.freshAt = 0L
         Toast.makeText(this, "Открываю видео в окне программы…", Toast.LENGTH_SHORT).show()
         web.loadUrl(normalize(u))
     }
@@ -98,8 +98,8 @@ class OwnPlayerActivity : Activity() {
         askedFocus = true
         val cm = getSystemService(ClipboardManager::class.java)
         val u = firstUrl(cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString())
-        if (u != null) { load(u); return }
-        val et = EditText(this).apply { hint = "https://…"; setSingleLine(true) }
+        if (u != null && intent.getBooleanExtra("fresh", false)) { load(u); return }          // the link was taken a moment ago by itself
+        val et = EditText(this).apply { hint = "https://…"; setSingleLine(true); if (u != null) setText(u) }
         AlertDialog.Builder(this).setTitle("Ссылка на видео")
             .setMessage("В YouTube: Поделиться → Копировать ссылку, потом вернитесь сюда — или выберите «Поделиться → Super Translation Panacea». Можно вставить ссылку здесь.")
             .setView(et).setPositiveButton("Открыть") { _, _ -> firstUrl(et.text.toString())?.let { load(it) } ?: finish() }

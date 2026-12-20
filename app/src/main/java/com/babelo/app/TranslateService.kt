@@ -381,7 +381,7 @@ class TranslateService : Service() {
         val p = playerRef
         if (p == null || !seekableRef || MediaBridge.position(p) == null) {
             SubtitleOverlay.show(this, "Открываю видео в окне программы…", 3000)
-            AutoLink.start(applicationContext)
+            if (AutoLink.fresh()) OwnPlayerActivity.open(applicationContext, null, true) else AutoLink.start(applicationContext)
             return
         }
         syncOn = true
