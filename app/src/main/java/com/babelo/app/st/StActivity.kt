@@ -29,6 +29,7 @@ class StActivity : ComponentActivity() {
     private lateinit var sp: List<Spinner>
     private lateinit var dstSp: Spinner
     private lateinit var liveCb: CheckBox
+    private lateinit var offCb: CheckBox
 
     override fun attachBaseContext(newBase: Context) { super.attachBaseContext(wrapUi(newBase)) }
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -44,6 +45,11 @@ class StActivity : ComponentActivity() {
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
+        if (intent.getBooleanExtra("direct", false)) {                 // click on the banner: straight to the two buttons on the screen
+            setContentView(android.view.View(this))
+            if (ScreenTranslatorService.active) { Toast.makeText(this, "ScreenTranslator уже включён — кнопки вверху экрана", Toast.LENGTH_SHORT).show(); finish(); return }
+            start(); return
+        }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(14)); setBackgroundColor(Color.rgb(12, 20, 44)) }
         root.addView(ImageView(this).apply { setImageResource(R.drawable.st_banner); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER },
             LinearLayout.LayoutParams(-1, -2))
@@ -70,9 +76,12 @@ class StActivity : ComponentActivity() {
         root.addView(dstSp)
         liveCb = CheckBox(this).apply { text = "Сразу включить живой перевод"; setTextColor(Color.WHITE); isChecked = prefs.getBoolean("st_live", false) }
         root.addView(liveCb)
+        offCb = CheckBox(this).apply { text = "Сначала встроенный офлайн-переводчик (без интернета), Google — запасной"; setTextColor(Color.WHITE); isChecked = prefs.getBoolean("st_offline_first", true) }
+        root.addView(offCb)
+        root.addView(label("Офлайн-перевод работает между 59 языками (через английский). Модели выбранных языков скачиваются один раз при запуске (около 30 МБ на язык) и дальше работают без интернета.", false, 12f, Color.rgb(170, 190, 235)))
         fun btn(t: String, idx: Int, f: () -> Unit) = Button(this).apply { text = t; isAllCaps = false; textSize = 16f; Pill.style(this, idx); setOnClickListener { f() }
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) } }
-        root.addView(btn("▶ Запустить ScreenTranslator", 1) { start() })
+        root.addView(btn("▶ Запустить ScreenTranslator", 1) { save(); start() })
         root.addView(btn("◀ Назад в меню 4 программ", 5) { finish(); Launcher.show(applicationContext) })
         if (ScreenTranslatorService.active)
             root.addView(btn("⏻ Выключить ScreenTranslator", 4) {
@@ -88,16 +97,16 @@ class StActivity : ComponentActivity() {
     }
 
     private fun save() {
+        if (!::sp.isInitialized) return
         val e = prefs.edit()
         for (i in 0 until 3) {
             val pos = sp[i].selectedItemPosition - (if (i == 0) 0 else 1)
             e.putString("st_l${i + 1}", if (pos >= 0 && pos < LANGS.size) LANGS[pos].code else "")
         }
-        e.putString("st_dst", LANGS[dstSp.selectedItemPosition].code).putBoolean("st_live", liveCb.isChecked).apply()
+        e.putString("st_dst", LANGS[dstSp.selectedItemPosition].code).putBoolean("st_live", liveCb.isChecked).putBoolean("st_offline_first", offCb.isChecked).apply()
     }
 
     private fun start() {
-        save()
         if (!Settings.canDrawOverlays(this)) {
             Toast.makeText(this, "Разрешите показ поверх других окон для Super Translation Panacea", Toast.LENGTH_LONG).show()
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))); return

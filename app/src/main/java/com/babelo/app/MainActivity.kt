@@ -284,7 +284,8 @@ class MainActivity : Activity() {
         grid.addView(cell(R.drawable.card_tt, nm[0], false) { startActivity(Intent(this@MainActivity, com.babelo.app.tt.TtActivity::class.java)) })
         grid.addView(cell(R.drawable.card_vt, nm[1], false) { go("vt") })
         grid.addView(cell(R.drawable.card_sv, nm[2], false) { startActivity(Intent(this@MainActivity, com.babelo.app.sv.SvActivity::class.java)) })
-        grid.addView(cell(R.drawable.card_st, nm[3], false) { startActivity(Intent(this@MainActivity, com.babelo.app.st.StActivity::class.java)) })
+        grid.addView(cell(R.drawable.card_st, nm[3], false) { startActivity(Intent(this@MainActivity, com.babelo.app.st.StActivity::class.java).putExtra("direct", true)) }.also { v ->
+            v.setOnLongClickListener { startActivity(Intent(this@MainActivity, com.babelo.app.st.StActivity::class.java)); true } })
         root.addView(grid)
 
         val mc = card(root, "Режим перевода (для всех направлений)")

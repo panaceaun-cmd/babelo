@@ -14,6 +14,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.Typeface
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -185,58 +186,59 @@ class ScreenTranslatorService : Service() {
         } finally { img.close() }
     }
 
-    // ---- floating bar ----
+    // ---- two small buttons at the very top: "Перевести экран" (like F8) and "Распознать/копировать" (like F9) ----
+    private var btnLive: TextView? = null
+    private var btnRec: TextView? = null
+    private val BLACK = Color.argb(235, 0, 0, 0)
+    private val GREEN = Color.rgb(31, 170, 75)
+
+    private fun chip(t: String, f: () -> Unit) = TextView(this).apply {
+        text = t; textSize = 13f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+        setPadding(dp(12), dp(6), dp(12), dp(6)); setOnClickListener { f() }
+        paint(this, false)
+    }
+
+    private fun paint(v: TextView, on: Boolean) {
+        v.background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(if (on) GREEN else BLACK) }
+    }
+
     private fun addBar() {
-        val b = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(26).toFloat(); setColor(Color.argb(225, 26, 40, 84)); setStroke(dp(2), Color.rgb(90, 160, 255)) }
-            setPadding(dp(4), dp(2), dp(4), dp(2))
-        }
-        fun btn(t: String, f: () -> Unit) = TextView(this).apply {
-            text = t; textSize = 22f; gravity = Gravity.CENTER; setTextColor(Color.WHITE); setPadding(dp(11), dp(8), dp(11), dp(8)); setOnClickListener { f() }
-        }
-        val handle = TextView(this).apply { text = "⋮⋮"; textSize = 18f; setTextColor(Color.rgb(150, 178, 232)); setPadding(dp(8), dp(8), dp(6), dp(8)) }
-        b.addView(handle)
-        b.addView(btn("📸") { snapshot() })
-        val lb = Button(this).apply { text = "▶"; textSize = 18f; isAllCaps = false; minWidth = 0; minimumWidth = 0; setTextColor(Color.WHITE)
-            setBackgroundColor(Color.TRANSPARENT); setPadding(dp(11), 0, dp(11), 0); setOnClickListener { setLive(!live) } }
-        liveBtn = lb
-        b.addView(lb, LinearLayout.LayoutParams(-2, dp(46)))
-        b.addView(btn("◀") { stopSelf(); Launcher.show(applicationContext) })
-        b.addView(btn("✕") { stopSelf() })
+        val b = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fun gap() = View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(6), 1) }
+        val back = chip("◀") { stopSelf(); Launcher.show(applicationContext) }
+        val live = chip("Перевести экран") { setLive(!live) }
+        val rec = chip("Распознать/копировать") { recognize() }
+        val close = chip("✕") { stopSelf() }
+        btnLive = live; btnRec = rec
+        for ((i, v) in listOf(back, live, rec, close).withIndex()) { if (i > 0) b.addView(gap()); b.addView(v) }
         val lp = WindowManager.LayoutParams(-2, -2, overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT)
-        lp.gravity = Gravity.TOP or Gravity.START; lp.x = dp(8); lp.y = sh / 4
-        var dx = 0f; var dy = 0f; var sx = 0; var sy = 0
-        handle.setOnTouchListener { _, e ->
-            when (e.action) {
-                MotionEvent.ACTION_DOWN -> { dx = e.rawX; dy = e.rawY; sx = lp.x; sy = lp.y }
-                MotionEvent.ACTION_MOVE -> { lp.x = sx + (e.rawX - dx).toInt(); lp.y = sy + (e.rawY - dy).toInt(); try { wm.updateViewLayout(b, lp) } catch (_: Exception) {} }
-            }
-            true
-        }
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT)
+        lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+        lp.y = if (id > 0) resources.getDimensionPixelSize(id) else dp(24)
         try { wm.addView(b, lp); bar = b; barLp = lp } catch (e: Exception) { toast("Разрешите показ поверх других окон"); stopSelf() }
     }
 
-    // ---- F9: one snapshot ----
-    private fun snapshot() {
+    // ---- "Распознать/копировать" (F9): recognize the text, tap a line to copy it, translate on demand ----
+    private fun recognize() {
         if (busy || tess == null) return
         if (live) setLive(false)
         busy = true
         removeResults()
+        btnRec?.let { paint(it, true) }
         bar?.alpha = 0f
-        toast("Перевожу экран…")
         main.postDelayed({ worker?.post { val items = scan(); main.post { bar?.alpha = 1f; busy = false
-            if (items.isEmpty()) toast("Текст на экране не найден или он уже на вашем языке") else showResults(items, true) } } }, 400)
+            if (items.isEmpty()) { btnRec?.let { paint(it, false) }; toast("Текст на экране не найден") } else showResults(items, true) } } }, 400)
     }
 
-    // ---- F8: live translation ----
+    // ---- "Перевести экран" (F8): live translation ----
     private fun setLive(on: Boolean) {
         if (on == live) return
         live = on
-        liveBtn?.text = if (on) "⏸" else "▶"
+        btnLive?.let { paint(it, on) }
         if (on) {
             removeResults()
+            btnRec?.let { paint(it, false) }
             Toast.makeText(applicationContext, "Живой перевод включён", Toast.LENGTH_SHORT).show()
             worker?.post { liveLoop() }
         } else removeResults()
@@ -247,7 +249,7 @@ class ScreenTranslatorService : Service() {
         if (tess == null) { worker?.postDelayed({ liveLoop() }, 500); return }
         main.post { resultView?.alpha = 0f; bar?.alpha = 0f }
         Thread.sleep(350)
-        val items = scan()
+        val items = translateItems(scan())
         main.post {
             bar?.alpha = 1f
             if (live) { if (items.isEmpty()) removeResults() else showResults(items, false) }
@@ -255,7 +257,7 @@ class ScreenTranslatorService : Service() {
         worker?.postDelayed({ liveLoop() }, 600)
     }
 
-    // ---- recognition + translation (worker thread) ----
+    // ---- recognition (worker thread): all lines of the screen, no translation yet ----
     private fun scan(): List<OcrItem> {
         val bmp = frame
         val api = tess
@@ -283,11 +285,16 @@ class ScreenTranslatorService : Service() {
             }
         } catch (e: Throwable) { StLog.add(this, "ОШИБКА распознавания: $e"); toast("Ошибка: ${e.message}") }
         StLog.add(this, "Кадр ${bmp.width}x${bmp.height}: найдено строк ${items.size} за ${System.currentTimeMillis() - t0} мс")
+        return items
+    }
+
+    /** Translates the lines (offline first, then Google); returns only those that really changed. */
+    private fun translateItems(items: List<OcrItem>): List<OcrItem> {
         if (items.isEmpty()) return items
         val futures = items.map { item -> pool.submit<String?> { translateLine(item.text) } }
         val out = ArrayList<OcrItem>()
         for ((i, f) in futures.withIndex()) {
-            val tr = try { f.get(25, TimeUnit.SECONDS) } catch (e: Exception) { null }
+            val tr = try { f.get(40, TimeUnit.SECONDS) } catch (e: Exception) { null }
             if (tr != null && !tr.equals(items[i].text, ignoreCase = true)) { items[i].tr = tr; out.add(items[i]) }
         }
         StLog.add(this, "Переведено строк: ${out.size} из ${items.size}" + (out.firstOrNull()?.let { " (пример: «${it.text.take(30)}» → «${it.tr?.take(30)}»)" } ?: ""))
@@ -304,61 +311,81 @@ class ScreenTranslatorService : Service() {
         } catch (e: Exception) { Color.WHITE }
     }
 
-    /** Translation of one line: from the cache; Google online; if there is no internet — the built-in ML Kit translator. null = leave as it is. */
+    // ---- translation of one line: the built-in offline translator (ML Kit, ~59 languages) first, Google online as a reserve ----
     private fun translateLine(text: String): String? {
         synchronized(cache) { cache[text]?.let { return if (it.isEmpty()) null else it } }
+        val offlineFirst = getSharedPreferences("cfg", MODE_PRIVATE).getBoolean("st_offline_first", true)
         var res: String? = null
         var same = false
-        try {
-            val u = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=" + (if (dst == "he") "iw" else dst) +
-                "&dt=t&q=" + URLEncoder.encode(text, "UTF-8")
-            val c = URL(u).openConnection() as HttpURLConnection
-            c.connectTimeout = 6000; c.readTimeout = 10000
-            val body = c.inputStream.bufferedReader().readText()
-            val arr = JSONArray(body)
-            val sb = StringBuilder()
-            val segs = arr.getJSONArray(0)
-            for (i in 0 until segs.length()) sb.append(segs.getJSONArray(i).optString(0, ""))
-            res = sb.toString().trim()
-            val detected = if (arr.length() > 2) arr.optString(2, "") else ""
-            same = detected == dst || detected.startsWith(dst + "-")
-        } catch (e: Exception) {
-            StLog.add(this, "Google недоступен (${e.javaClass.simpleName}) — встроенный переводчик")
-            res = offline(text)                                     // no internet: the built-in translator
+        var done = false
+        if (offlineFirst) {
+            val o = offline(text, onlyReady = true)
+            if (o != null) { res = o.first; same = o.second; done = true }
+        }
+        if (!done) {
+            try {
+                val u = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=" + (if (dst == "he") "iw" else dst) +
+                    "&dt=t&q=" + URLEncoder.encode(text, "UTF-8")
+                val c = URL(u).openConnection() as HttpURLConnection
+                c.connectTimeout = 6000; c.readTimeout = 10000
+                val arr = JSONArray(c.inputStream.bufferedReader().readText())
+                val sb = StringBuilder()
+                val segs = arr.getJSONArray(0)
+                for (i in 0 until segs.length()) sb.append(segs.getJSONArray(i).optString(0, ""))
+                res = sb.toString().trim()
+                val detected = if (arr.length() > 2) arr.optString(2, "") else ""
+                same = detected == dst || detected.startsWith(dst + "-")
+            } catch (e: Exception) {
+                StLog.add(this, "Google недоступен (${e.javaClass.simpleName}) — встроенный переводчик")
+                val o = offline(text, onlyReady = false)
+                if (o != null) { res = o.first; same = o.second }
+            }
         }
         val out = if (same || res.isNullOrBlank()) null else res
         synchronized(cache) { cache[text] = out ?: ""; if (cache.size > 800) cache.clear() }
         return out
     }
 
-    // ---- built-in (offline) translator: ML Kit; models are downloaded once in the background ----
+    // ---- built-in (offline) translator: ML Kit, any pair of its languages (through English); models are downloaded once ----
+    private val modelMgr by lazy { com.google.mlkit.common.model.RemoteModelManager.getInstance() }
+    private fun modelReady(code: String): Boolean = code == TranslateLanguage.ENGLISH || try {
+        Tasks.await(modelMgr.isModelDownloaded(com.google.mlkit.nl.translate.TranslateRemoteModel.Builder(code).build()), 3, TimeUnit.SECONDS)
+    } catch (e: Exception) { false }
+
     private fun prepareOffline(sources: List<String>) {
-        val d = TranslateLanguage.fromLanguageTag(dst) ?: return
+        val d = TranslateLanguage.fromLanguageTag(dst)
+        if (d == null) { StLog.add(this, "Язык $dst не поддерживается встроенным переводчиком — будет только онлайн"); return }
         for (s in sources) {
             val sl = TranslateLanguage.fromLanguageTag(s) ?: continue
             if (sl == d) continue
-            runCatching { translatorFor(sl, d).downloadModelIfNeeded(DownloadConditions.Builder().build()) }
+            runCatching {
+                translatorFor(sl, d).downloadModelIfNeeded(DownloadConditions.Builder().build())
+                    .addOnSuccessListener { StLog.add(this, "Офлайн-модель $sl→$d готова") }
+                    .addOnFailureListener { StLog.add(this, "Офлайн-модель $sl→$d не скачалась: ${it.message}") }
+            }
         }
     }
 
     @Synchronized private fun translatorFor(s: String, d: String): Translator =
         kit.getOrPut("$s>$d") { Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(s).setTargetLanguage(d).build()) }
 
-    private fun offline(text: String): String? {
+    /** (translation, "line is already in the target language"), or null when the offline translator can not do it now. */
+    private fun offline(text: String, onlyReady: Boolean): Pair<String, Boolean>? {
         return try {
             val d = TranslateLanguage.fromLanguageTag(dst) ?: return null
             val tag = Tasks.await(LanguageIdentification.getClient().identifyLanguage(text), 5, TimeUnit.SECONDS)
             val s = TranslateLanguage.fromLanguageTag(tag) ?: return null
-            if (s == d) return null
+            if (s == d) return Pair(text, true)
+            if (onlyReady && !(modelReady(s) && modelReady(d))) return null
             val t = translatorFor(s, d)
-            Tasks.await(t.downloadModelIfNeeded(DownloadConditions.Builder().build()), 60, TimeUnit.SECONDS)
-            Tasks.await(t.translate(text), 15, TimeUnit.SECONDS)
+            Tasks.await(t.downloadModelIfNeeded(DownloadConditions.Builder().build()), 90, TimeUnit.SECONDS)
+            Pair(Tasks.await(t.translate(text), 20, TimeUnit.SECONDS), false)
         } catch (e: Exception) { null }
     }
 
     // ---- result over the screen ----
     private fun showResults(items: List<OcrItem>, touch: Boolean) {
-        showTr = true
+        showTr = touch.not()                                          // snapshot: the recognized text first, live: the translation
         val rv = ResultView(this, items) { showTr }
         rv.onCopy = { copy(it) }
         var fl = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
@@ -370,14 +397,21 @@ class ScreenTranslatorService : Service() {
         try { old?.let { wm.removeView(it) } } catch (_: Exception) {}
         try { oldBar?.let { wm.removeView(it) } } catch (_: Exception) {}
         snapBar = null
-        bar?.let { b -> try { wm.removeView(b); wm.addView(b, barLp) } catch (_: Exception) {} }      // the bar stays on top
+        bar?.let { b -> try { wm.removeView(b); wm.addView(b, barLp) } catch (_: Exception) {} }      // the buttons stay on top
         if (touch) {
-            val sb = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.argb(230, 25, 25, 25)); setPadding(dp(6), dp(6), dp(6), dp(6)) }
-            val toggle = Button(this).apply { text = "Оригинал"; isAllCaps = false }
-            toggle.setOnClickListener { showTr = !showTr; toggle.text = if (showTr) "Оригинал" else "Перевод"; resultView?.invalidate() }
-            val all = Button(this).apply { text = "Копировать всё"; isAllCaps = false }
+            val sb = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.argb(235, 0, 0, 0)); setPadding(dp(6), dp(6), dp(6), dp(6)) }
+            fun sbtn(t: String) = Button(this).apply { text = t; isAllCaps = false; setTextColor(Color.WHITE); setBackgroundColor(Color.TRANSPARENT) }
+            val toggle = sbtn("Перевести")
+            toggle.setOnClickListener {
+                if (showTr) { showTr = false; toggle.text = "Перевести"; resultView?.invalidate() }
+                else if (items.any { it.tr != null }) { showTr = true; toggle.text = "Оригинал"; resultView?.invalidate() }
+                else { toggle.text = "Перевожу…"; worker?.post { translateItems(items); main.post {
+                    showTr = true; toggle.text = "Оригинал"; resultView?.invalidate()
+                    if (items.none { it.tr != null }) toast("Перевод не получился: нет моделей офлайн и интернета") } } }
+            }
+            val all = sbtn("Копировать всё")
             all.setOnClickListener { copy(items.joinToString("\n") { if (showTr) (it.tr ?: it.text) else it.text }) }
-            val close = Button(this).apply { text = "Закрыть"; isAllCaps = false }
+            val close = sbtn("Закрыть")
             close.setOnClickListener { removeResults() }
             for (v in listOf(toggle, all, close)) sb.addView(v, LinearLayout.LayoutParams(0, -2, 1f))
             val lp2 = WindowManager.LayoutParams(-1, -2, overlayType(), WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT)
@@ -390,6 +424,7 @@ class ScreenTranslatorService : Service() {
         try { resultView?.let { wm.removeView(it) } } catch (_: Exception) {}
         try { snapBar?.let { wm.removeView(it) } } catch (_: Exception) {}
         resultView = null; snapBar = null
+        btnRec?.let { paint(it, false) }
     }
 
     private fun copy(text: String) {
