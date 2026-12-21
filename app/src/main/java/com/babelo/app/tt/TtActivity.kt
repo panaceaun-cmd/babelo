@@ -119,9 +119,9 @@ class TtActivity : Activity() {
         "es" to "¡Hola! Esto es una prueba de voz.", "de" to "Hallo! Das ist ein Stimmtest.",
         "fr" to "Bonjour ! Ceci est un test de voix.")
 
-    private val TEAL = Color.parseColor("#009688")
-    private val DARK = Color.parseColor("#00796B")
-    private val LIGHT = Color.parseColor("#B2E5DD")
+    private val TEAL get() = TtTheme.main
+    private val DARK get() = TtTheme.deep
+    private val LIGHT get() = TtTheme.chip
     private val GOOGLE = "com.google.android.googlequicksearchbox"
     private val GTTS = "com.google.android.tts"
     private val REPO = "pugachej4-sudo/talking-translator-android"
@@ -156,8 +156,8 @@ class TtActivity : Activity() {
 
     // ---------------------------------------------------------------- интерфейс
     private fun circle(label: String, bg: Int, size: Int, onClick: () -> Unit) = TextView(this).apply {
-        text = label; textSize = 24f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
-        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(bg) }
+        text = label; textSize = 24f; gravity = Gravity.CENTER; setTextColor(TtTheme.text)
+        background = TtTheme.circleBg(bg, ::dp)
         layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)).apply { setMargins(dp(12), dp(6), dp(12), dp(6)) }
         setOnClickListener { onClick() }
     }
@@ -186,7 +186,12 @@ class TtActivity : Activity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        TtTheme.load(prefs)
+        setTheme(if (TtTheme.dark) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar)
         super.onCreate(savedInstanceState)
+        window.statusBarColor = TtTheme.bg; window.navigationBarColor = TtTheme.bg
+        window.decorView.setBackgroundColor(TtTheme.bg)
+        window.decorView.systemUiVisibility = if (TtTheme.dark) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         // запись причины вылета (покажем при следующем запуске)
         val oldHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
@@ -200,7 +205,7 @@ class TtActivity : Activity() {
         // освободить место: удалить старые офлайн-модели (Vosk, ИИ-перевод)
         thread { File(filesDir, "vosk").deleteRecursively(); File(filesDir, "llm").deleteRecursively() }
 
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; setBackgroundColor(Color.WHITE) }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; background = TtTheme.screen() }
 
         // верхняя половина: перевёрнута на 180° для собеседника
         val micRes = resources.getIdentifier("tt_mic", "drawable", packageName)
@@ -216,7 +221,7 @@ class TtActivity : Activity() {
         }
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(TEAL); rotation = 180f; setPadding(dp(16), dp(16), dp(16), dp(8))
+            background = TtTheme.panel(::dp); rotation = 180f; setPadding(dp(16), dp(16), dp(16), dp(8))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
             addView(micTop); addView(topTv); addView(topRow)
         }
@@ -227,15 +232,15 @@ class TtActivity : Activity() {
             addView(icon("🔊", TEAL) { speak(botText, src()) })
             addView(icon("⧉", TEAL) { copy(botText) })
             addView(icon("🎓", TEAL) { showLecture() })
-            addView(icon("⋮", Color.DKGRAY) { }.also { v -> v.setOnClickListener { menu(v) } })
+            addView(icon("⋮", TtTheme.sub) { }.also { v -> v.setOnClickListener { menu(v) } })
         }
         botTv = TextView(this).apply {
-            textSize = 20f; setTextColor(Color.BLACK); gravity = Gravity.CENTER; text = "Нажмите микрофон"
+            textSize = 20f; setTextColor(TtTheme.text); gravity = Gravity.CENTER; text = "Нажмите микрофон"
             setPadding(dp(16), 0, dp(16), 0)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         ttsInfo = TextView(this).apply {
-            textSize = 12f; setTextColor(Color.GRAY); gravity = Gravity.CENTER; text = ""
+            textSize = 12f; setTextColor(TtTheme.sub); gravity = Gravity.CENTER; text = ""
             setPadding(dp(16), 0, dp(16), dp(4))
         }
         pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -248,7 +253,7 @@ class TtActivity : Activity() {
             gravity = Gravity.CENTER
             addView(circle("🕘", LIGHT, 52) { showHist(false) })
             addView(micBot)
-            addView(circle("✕", Color.LTGRAY, 52) { clearAll() })
+            addView(circle("✕", TtTheme.chip2, 52) { clearAll() })
         }
         spSrc = makeSpinner(0, "lang_src")
         spDst = makeSpinner(1, "lang_dst")
@@ -256,7 +261,7 @@ class TtActivity : Activity() {
         val langRow = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, dp(12), dp(12))
             addView(spSrc, lp())
-            addView(icon("⇄", Color.DKGRAY) { swap() })
+            addView(icon("⇄", TtTheme.sub) { swap() })
             addView(spDst, lp())
         }
         val bottom = LinearLayout(this).apply {
@@ -813,7 +818,7 @@ class TtActivity : Activity() {
         fun selected() = wmodels.filterIndexed { i, _ -> boxes[i].isChecked }
         fun btn(t: String, bg: Int, onClick: () -> Unit) = Button(this).apply {
             text = t; setTextColor(Color.WHITE); textSize = 13f; isAllCaps = false
-            background = GradientDrawable().apply { setColor(bg); cornerRadius = dp(22).toFloat() }
+            background = TtTheme.pill(bg, ::dp, 22)
             layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(3), dp(10), dp(3), 0) }
             setOnClickListener { onClick() }
         }
@@ -958,17 +963,17 @@ class TtActivity : Activity() {
     private fun buildLecture() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; fitsSystemWindows = true
-            setBackgroundColor(Color.WHITE); setPadding(dp(12), dp(6), dp(12), dp(8))
+            background = TtTheme.screen(); setPadding(dp(12), dp(6), dp(12), dp(8))
         }
         val head = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(TextView(this@TtActivity).apply {
-                text = "🎓 Непрерывный перевод"; textSize = 18f; setTextColor(Color.BLACK)
+                text = "🎓 Непрерывный перевод"; textSize = 18f; setTextColor(TtTheme.text)
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
             addView(TextView(this@TtActivity).apply {
-                text = "✕"; textSize = 26f; setTextColor(Color.DKGRAY)
+                text = "✕"; textSize = 26f; setTextColor(TtTheme.sub)
                 setPadding(dp(14), dp(6), dp(6), dp(6)); setOnClickListener { lecExit() }
             })
         }
@@ -994,12 +999,12 @@ class TtActivity : Activity() {
             addView(TextView(this@TtActivity).apply { text = "→"; textSize = 18f; setPadding(dp(6), 0, dp(6), 0) })
             addView(lecSpDst, lp())
         }
-        lecStatusTv = TextView(this).apply { textSize = 15f; setTextColor(Color.parseColor("#00796B")); setPadding(dp(4), dp(6), dp(4), 0) }
-        lecMsgTv = TextView(this).apply { textSize = 12f; setTextColor(Color.GRAY); setPadding(dp(4), 0, dp(4), dp(4)) }
-        lecTextTv = TextView(this).apply { textSize = 16f; setTextColor(Color.BLACK); setPadding(dp(8), dp(8), dp(8), dp(8)) }
+        lecStatusTv = TextView(this).apply { textSize = 15f; setTextColor(TtTheme.light); setPadding(dp(4), dp(6), dp(4), 0) }
+        lecMsgTv = TextView(this).apply { textSize = 12f; setTextColor(TtTheme.sub); setPadding(dp(4), 0, dp(4), dp(4)) }
+        lecTextTv = TextView(this).apply { textSize = 16f; setTextColor(TtTheme.text); setPadding(dp(8), dp(8), dp(8), dp(8)) }
         lecScroll = ScrollView(this).apply {
             addView(lecTextTv)
-            setBackgroundColor(Color.parseColor("#F4F8F7"))
+            background = GradientDrawable().apply { setColor(TtTheme.card); cornerRadius = dp(16).toFloat(); setStroke(dp(1), TtTheme.deep) }
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         lecSpeedTv = TextView(this).apply { textSize = 13f; setPadding(dp(4), dp(8), dp(4), 0) }
@@ -1020,7 +1025,7 @@ class TtActivity : Activity() {
         lecSpeedTv?.text = "Скорость озвучки перевода: ×" + String.format("%.1f", lecSpeed) + "  (при отставании ускоряется само)"
         fun lbtn(t: String, bg: Int, onClick: () -> Unit) = Button(this).apply {
             text = t; setTextColor(Color.WHITE); textSize = 14f; isAllCaps = false
-            background = GradientDrawable().apply { setColor(bg); cornerRadius = dp(24).toFloat() }
+            background = TtTheme.pill(bg, ::dp, 24)
             layoutParams = LinearLayout.LayoutParams(0, dp(50), 1f).apply { setMargins(dp(3), dp(6), dp(3), 0) }
             setOnClickListener { onClick() }
         }
@@ -1029,13 +1034,13 @@ class TtActivity : Activity() {
             addView(lbtn("⏸ Пауза", DARK) { lecPause() })
         }
         val row2 = LinearLayout(this).apply {
-            addView(lbtn("💾 Сохранить", Color.parseColor("#455A64")) { lecSaveDialog() })
-            addView(lbtn("📚 Лекции", Color.parseColor("#455A64")) { lecLibrary() })
-            addView(lbtn("🆕 Новая", Color.parseColor("#455A64")) { lecNew() })
+            addView(lbtn("💾 Сохранить", TtTheme.neutral) { lecSaveDialog() })
+            addView(lbtn("📚 Лекции", TtTheme.neutral) { lecLibrary() })
+            addView(lbtn("🆕 Новая", TtTheme.neutral) { lecNew() })
         }
         root.addView(head); root.addView(langRow); root.addView(lecStatusTv); root.addView(lecMsgTv)
         lecAudioTv = TextView(this).apply {
-            textSize = 12f; setTextColor(Color.parseColor("#455A64")); setPadding(dp(4), dp(6), dp(4), dp(2))
+            textSize = 12f; setTextColor(TtTheme.neutral); setPadding(dp(4), dp(6), dp(4), dp(2))
             text = lecAudioLabel()
             setOnClickListener {
                 prefs.edit().putInt("lec_audio", (prefs.getInt("lec_audio", 0) + 1) % 3).apply()
@@ -2271,7 +2276,9 @@ class TtActivity : Activity() {
             "Модель офлайн-распознавания: ${whisperSize()}",
             "Автообновление при запуске: " + if (auto) "ВКЛ" else "ВЫКЛ",
             "Распознавание речи онлайн: " + if (prefs.getBoolean("sys", false)) "СИСТЕМНОЕ ОКНО (переключить на встроенное)" else "ВСТРОЕННОЕ (переключить на системное окно)",
-            "Мастер настройки (Google, голоса)")
+            "Мастер настройки (Google, голоса)",
+            "🎨 Оформление (стиль, тёмный режим)",
+            "♻ Сбросить настройки по умолчанию")
         XD(this).setTitle("Настройки").setItems(items) { _, i ->
             when (i) {
                 0 -> checkUpdate(false)
@@ -2285,8 +2292,36 @@ class TtActivity : Activity() {
                 6 -> { val v = !prefs.getBoolean("sys", false); prefs.edit().putBoolean("sys", v).apply(); failCount = 0
                        Toast.makeText(this, if (v) "Системное окно голосового ввода" else "Встроенное распознавание", Toast.LENGTH_SHORT).show() }
                 7 -> { wizardSeen.clear(); runSetup() }
+                8 -> showAppearance()
+                9 -> resetSettings()
             }
         }.show()
+    }
+
+    // ---------------------------------------------------------------- оформление
+    private fun showAppearance() {
+        val names = TtTheme.styles.map { it.name }.toTypedArray()
+        val items = arrayOf("Стиль цвета: " + TtTheme.styles[TtTheme.style].name,
+            "Тёмный режим: " + if (TtTheme.dark) "ВКЛ" else "ВЫКЛ",
+            "Сбросить оформление по умолчанию")
+        XD(this).setTitle("Оформление").setItems(items) { _, i ->
+            when (i) {
+                0 -> XD(this).setTitle("Стиль цвета").setSingleChoiceItems(names, TtTheme.style) { d, w ->
+                        TtTheme.save(prefs, w, TtTheme.dark); d.dismiss(); recreate() }.show()
+                1 -> { TtTheme.save(prefs, TtTheme.style, !TtTheme.dark); recreate() }
+                2 -> { TtTheme.reset(prefs); Toast.makeText(this, "Оформление сброшено", Toast.LENGTH_SHORT).show(); recreate() }
+            }
+        }.show()
+    }
+
+    private fun resetSettings() {
+        XD(this).setTitle("Сбросить настройки?")
+            .setMessage("Все настройки программы вернутся к исходным (языки, озвучка, оформление, режимы). История переводов и скачанные модели останутся.")
+            .setPositiveButton("Сбросить") { _, _ ->
+                val keep = prefs.getString("h", null)
+                val e = prefs.edit().clear(); if (keep != null) e.putString("h", keep); e.commit()
+                TtTheme.load(prefs); Toast.makeText(this, "Настройки сброшены", Toast.LENGTH_SHORT).show(); recreate()
+            }.setNegativeButton("Отмена", null).show()
     }
 
     private fun loadHist(): MutableList<JSONObject> {
@@ -2378,17 +2413,17 @@ class XD(private val ctx: Activity) {
         else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(16).toFloat() }
+            background = GradientDrawable().apply { setColor(TtTheme.surface); cornerRadius = dp(20).toFloat(); setStroke(dp(1), TtTheme.deep) }
         }
         val head = LinearLayout(ctx).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(20), dp(6), dp(6), dp(2))
             addView(TextView(ctx).apply {
-                text = title; textSize = 18f; setTextColor(Color.BLACK); typeface = android.graphics.Typeface.DEFAULT_BOLD
+                text = title; textSize = 18f; setTextColor(TtTheme.text); typeface = android.graphics.Typeface.DEFAULT_BOLD
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
             addView(TextView(ctx).apply {
-                text = "✕"; textSize = 26f; setTextColor(Color.DKGRAY)
+                text = "✕"; textSize = 26f; setTextColor(TtTheme.sub)
                 setPadding(dp(14), dp(6), dp(14), dp(6))
                 setOnClickListener { d.dismiss() }
             })
@@ -2397,12 +2432,15 @@ class XD(private val ctx: Activity) {
         val m = message
         if (m != null) {
             root.addView(ScrollView(ctx).apply {
-                addView(TextView(ctx).apply { text = m; textSize = 15f; setTextColor(Color.BLACK); setPadding(dp(20), dp(8), dp(20), dp(12)) })
+                addView(TextView(ctx).apply { text = m; textSize = 15f; setTextColor(TtTheme.text); setPadding(dp(20), dp(8), dp(20), dp(12)) })
             }, bodyLp)
         }
         if (its != null) {
             val lv = ListView(ctx)
-            lv.adapter = ArrayAdapter(ctx, if (single) android.R.layout.simple_list_item_single_choice else android.R.layout.simple_list_item_1, its)
+            lv.adapter = object : ArrayAdapter<String>(ctx, if (single) android.R.layout.simple_list_item_single_choice else android.R.layout.simple_list_item_1, its) {
+                override fun getView(position: Int, cv: View?, parent: ViewGroup): View =
+                    super.getView(position, cv, parent).also { (it as? TextView)?.setTextColor(TtTheme.text) }
+            }
             if (single) { lv.choiceMode = ListView.CHOICE_MODE_SINGLE; lv.setItemChecked(checked, true) }
             lv.setOnItemClickListener { _, _, i, _ ->
                 itemClick?.invoke(d, i)
@@ -2414,7 +2452,7 @@ class XD(private val ctx: Activity) {
         if (pos != null || neg != null) {
             val row = LinearLayout(ctx).apply { gravity = Gravity.END; setPadding(dp(8), dp(4), dp(12), dp(10)) }
             fun btn(t: String, onClick: () -> Unit) = TextView(ctx).apply {
-                text = t; textSize = 15f; setTextColor(Color.parseColor("#009688")); typeface = android.graphics.Typeface.DEFAULT_BOLD
+                text = t; textSize = 15f; setTextColor(TtTheme.light.let { if (TtTheme.dark) it else TtTheme.deep }); typeface = android.graphics.Typeface.DEFAULT_BOLD
                 setPadding(dp(16), dp(10), dp(16), dp(10)); setOnClickListener { onClick() }
             }
             neg?.let { n -> row.addView(btn(n.first) { n.second?.invoke(d, -2); d.dismiss() }) }
@@ -2436,13 +2474,13 @@ class XD(private val ctx: Activity) {
 class RingView(ctx: Context) : View(ctx) {
     private val d = ctx.resources.displayMetrics.density
     private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeWidth = 5 * d; color = Color.parseColor("#33009688")
+        style = Paint.Style.STROKE; strokeWidth = 5 * d; color = TtTheme.ringTrack
     }
     private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeWidth = 6 * d; color = Color.parseColor("#00C853"); strokeCap = Paint.Cap.ROUND
+        style = Paint.Style.STROKE; strokeWidth = 6 * d; color = TtTheme.main; strokeCap = Paint.Cap.ROUND
     }
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeWidth = 3 * d; color = Color.parseColor("#6600C853")
+        style = Paint.Style.STROKE; strokeWidth = 3 * d; color = TtTheme.ringGlow
     }
     private var active = false
     private var progress = 0f
@@ -2500,7 +2538,7 @@ class MicView(ctx: Context, sizeDp: Int, imgDp: Int, imgRes: Int) : FrameLayout(
         val s = (sizeDp * dens).toInt()
         layoutParams = LinearLayout.LayoutParams(s, s).apply { val m = (8 * dens).toInt(); setMargins(m, m, m, m) }
         background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL; setColor(Color.WHITE); setStroke((2 * dens).toInt(), Color.parseColor("#B2DFDB"))
+            shape = GradientDrawable.OVAL; setColor(TtTheme.card); setStroke((3 * dens).toInt(), TtTheme.main)
         }
         addView(ring, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         val isz = (imgDp * dens).toInt()
