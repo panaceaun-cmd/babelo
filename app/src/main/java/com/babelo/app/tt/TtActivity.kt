@@ -174,7 +174,7 @@ class TtActivity : Activity() {
 
     private fun icon(label: String, color: Int, onClick: () -> Unit) = TextView(this).apply {
         text = label; textSize = 22f; setTextColor(color)
-        setPadding(dp(12), dp(8), dp(12), dp(8)); setOnClickListener { onClick() }
+        setPadding(dp(7), dp(8), dp(7), dp(8)); setOnClickListener { onClick() }
     }
 
     private fun spacer() = View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }
@@ -260,6 +260,7 @@ class TtActivity : Activity() {
             addView(icon("⧉", TEAL) { copy(botText) })
             addView(icon("✎", TEAL) { editText(true) })
             addView(icon("🎓", TEAL) { showLecture() })
+            addView(icon("🎙", TEAL) { showDictaphone() })
             addView(icon("⚙", TtTheme.sub) { showSettings() })
         }
         botTv = TextView(this).apply {
@@ -2435,6 +2436,27 @@ class TtActivity : Activity() {
         val o = h[0]
         if (lastSide == 0) { o.put("text", botText); o.put("tr", topText) } else { o.put("text", topText); o.put("tr", botText) }
         saveHist(h)
+    }
+
+    /** Диктофон: речь → текст со знаками препинания (распознавание, перевод и озвучка — общие с остальным экраном). */
+    private fun showDictaphone() {
+        val ls = langs.map { Pair(it.name, it.tag) }
+        val host = object : DictHost {
+            override fun check(langIdx: Int): String? {
+                val size = whisperSize(); val l = langs[langIdx]
+                if (!engineAvailable(size) || !whisperReady()) return "Для диктофона нужна офлайн-модель распознавания: ⚙ → «Модель офлайн-распознавания» (лучше Whisper small или Parakeet v3)."
+                if (isParakeet(size) && l.tag.substringBefore('-') !in parakeetLangs) return "Модель Parakeet не знает язык «${l.name}». Выберите модель Whisper."
+                return null
+            }
+            override fun asr(samples: FloatArray, langIdx: Int) = asrBlocking(samples, langs[langIdx])
+            override fun translate(text: String, from: Int, to: Int) = translateBlocking(text, langs[from], langs[to])
+            override fun speak(text: String, langIdx: Int) { this@TtActivity.speak(text, langs[langIdx]) }
+            override fun stopSpeak() { try { neural?.stop() } catch (e: Throwable) { } }
+            override fun foreground(on: Boolean) = lecForeground(on)
+            override fun micGranted() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            override fun askMic() { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 6) }
+        }
+        Dictaphone(this, ls, host, spDst.selectedItemPosition, spSrc.selectedItemPosition).show()
     }
 
     private fun copy(s: String) {
