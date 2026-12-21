@@ -132,6 +132,10 @@ class MainActivity : Activity() {
     // ---------- каркас ----------
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
+        try { create() } catch (e: Throwable) { ErrorScreen.show(this, "MainActivity", e) }
+    }
+
+    private fun create() {
         if (intent.getBooleanExtra("consent", false)) { askConsent(); return }
         requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.POST_NOTIFICATIONS), 2)
         p = Cfg.p(this)
@@ -141,6 +145,10 @@ class MainActivity : Activity() {
         val hwNew = Hardware.firstRun(this)
         if (hwNew) dlText = "Проверил телефон: " + Hardware.text(Hardware.check(this)).replace("\n", "; ")
         render()
+        try { startupRest() } catch (e: Throwable) { Cfg.p(this).edit().putString("last_crash", "startupRest: $e").apply() }
+    }
+
+    private fun startupRest() {
         probe = TextToSpeech(this) { st ->
             if (st == TextToSpeech.SUCCESS) {
                 sysVoices = runCatching { probe?.voices?.filter { !it.features.contains("notInstalled") }?.sortedBy { it.name } }.getOrNull() ?: emptyList()

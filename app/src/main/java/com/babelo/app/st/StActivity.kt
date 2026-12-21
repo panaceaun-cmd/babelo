@@ -37,14 +37,18 @@ class StActivity : ComponentActivity() {
     private val projLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         if (r.resultCode == RESULT_OK && r.data != null) {
             startForegroundService(Intent(this, ScreenTranslatorService::class.java).putExtra("code", r.resultCode).putExtra("data", r.data))
-            Toast.makeText(this, "ScreenTranslator включён: кнопки 📸 и ▶ поверх экрана", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "ScreenTranslator включён: кнопки вверху экрана", Toast.LENGTH_LONG).show()
             moveTaskToBack(true); finish()
-        }
+        } else finish()
     }
     private val notifLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { askProjection() }
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
+        try { create() } catch (e: Throwable) { com.babelo.app.ErrorScreen.show(this, "ScreenTranslator", e) }
+    }
+
+    private fun create() {
         if (intent.getBooleanExtra("direct", false)) {                 // click on the banner: straight to the two buttons on the screen
             setContentView(android.view.View(this))
             if (ScreenTranslatorService.active) { Toast.makeText(this, "ScreenTranslator уже включён — кнопки вверху экрана", Toast.LENGTH_SHORT).show(); finish(); return }
@@ -109,7 +113,7 @@ class StActivity : ComponentActivity() {
     private fun start() {
         if (!Settings.canDrawOverlays(this)) {
             Toast.makeText(this, "Разрешите показ поверх других окон для Super Translation Panacea", Toast.LENGTH_LONG).show()
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))); return
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))); finish(); return
         }
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) else askProjection()
