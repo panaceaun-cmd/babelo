@@ -25,6 +25,9 @@ object Cfg {
     fun closed(c: Context) = p(c).getBoolean("closed", false)         // "full close": everything stays off until Super Translation Panacea is opened
     // режима «Обычный» больше нет: только continuous (непрерывный) или interrupted (прерывистый); старое значение — непрерывный
     fun mode(c: Context): String = if (p(c).getString("mode", "continuous") == "interrupted") "interrupted" else "continuous"
+    /** true — этот сеанс идёт «вживую»: видео из приложения без ссылки (TikTok и т. п.) переводится по звуку, без перемотки и своего окна. */
+    @Volatile var liveSession = false
+    fun effectiveMode(c: Context): String = if (liveSession) "live" else mode(c)
     fun pauseS(c: Context) = p(c).getInt("pause_s", 2)                    // interrupted: pause between phrase and translation, s
     fun repeats(c: Context) = p(c).getInt("repeats", 1)                   // interrupted: how many times original+translation repeat
     fun subs(c: Context) = p(c).getString("subs", "translated") ?: "translated"   // off / translated / original / both

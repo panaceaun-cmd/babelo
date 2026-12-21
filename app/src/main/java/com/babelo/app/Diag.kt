@@ -15,7 +15,7 @@ object Diag {
         val engine = runCatching { Settings.Secure.getString(c.contentResolver, "tts_default_synth") }.getOrNull()
         return buildString {
             append("Super Translation Panacea (Android) ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}\n")
-            append("режим: ${Cfg.mode(c)}; канал перевода: ${Cfg.dubChannel(c)}; громкость перевода: ${Cfg.dubVolPct(c)} %\n")
+            append("режим: ${Cfg.effectiveMode(c)}; канал перевода: ${Cfg.dubChannel(c)}; громкость перевода: ${Cfg.dubVolPct(c)} %\n")
             append("громкость: ${st("медиа", AudioManager.STREAM_MUSIC)}, ${st("будильник", AudioManager.STREAM_ALARM)}, ${st("связь", AudioManager.STREAM_VOICE_CALL)}\n")
             append("режим звонка: ${am.ringerMode}; Не беспокоить (фильтр): $dnd; гарнитура: ${Route.name(Route.best(c))}\n")
             append("синтезатор речи по умолчанию: $engine\n")

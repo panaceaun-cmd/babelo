@@ -20,10 +20,15 @@ object AutoLink {
     private val URLS = Regex("""(?:https?://)?[\w-]+(?:\.[\w-]+)+/[^\s]{4,}""")
 
     @Volatile var freshAt = 0L
+    @Volatile var lastPkg = ""
+    private val BROWSERS = listOf("chrome", "firefox", "browser", "edge", "opera", "brave", "duckduckgo", "vivaldi")
+    /** Приложение без ссылки на видео (не YouTube и не браузер): его видео переводится «вживую». */
+    private fun linkless(pkg: String) = pkg.isNotBlank() && !pkg.contains("youtube") && BROWSERS.none { pkg.contains(it) } && !pkg.contains("babelo")
     fun fresh() = System.currentTimeMillis() - freshAt < 5 * 60_000
 
     /** Grab the link of the video that is in front RIGHT NOW (call it while the video app is still on screen), then done(). */
     fun prefetch(ctx: Context, delayMs: Long = 350, done: () -> Unit) {
+        freshAt = 0L                                                    // ссылка от прежнего видео не должна подставляться к новому
         info(ctx, "старт: служба=${GestureService.instance != null}")
         // 1) the player of the phone often tells which video it plays (address / id in the metadata of its media session)
         fromSession(ctx)?.let { u -> put(ctx, u); info(ctx, "ссылка из медиа-сессии: $u"); done(); return }
@@ -95,7 +100,12 @@ object AutoLink {
     fun start(ctx: Context) {
         if (GestureService.instance == null)
             Toast.makeText(ctx, "Включите службу «Специальные возможности» (шаг 2) — тогда ссылка берётся сама. Пока вставьте ссылку.", Toast.LENGTH_LONG).show()
-        prefetch(ctx, 1100) { OwnPlayerActivity.open(ctx, null, fresh()) }
+        lastPkg = ""
+        prefetch(ctx, 1100) {
+            if (fresh()) OwnPlayerActivity.open(ctx, null, true)
+            else if (linkless(lastPkg)) Toggle.startLive(ctx)               // TikTok и т. п.: ссылки нет — не просим её, а переводим по звуку
+            else OwnPlayerActivity.open(ctx, null, false)
+        }
     }
 
     private fun walk(n: AccessibilityNodeInfo?, depth: Int = 0, f: (AccessibilityNodeInfo) -> Unit) {
@@ -133,6 +143,7 @@ object AutoLink {
     private fun run(ctx: Context, svc: GestureService, done: () -> Unit) {
         val root = svc.rootInActiveWindow
         val pkg = root?.packageName?.toString() ?: ""
+        lastPkg = pkg
         info(ctx, "окно: ${if (root == null) "недоступно (служба не читает экран — выключите и включите её)" else pkg}")
         val cm = ctx.getSystemService(ClipboardManager::class.java)
         root?.let { r -> addressBar(r)?.let { u ->                                              // browser: the address is on screen

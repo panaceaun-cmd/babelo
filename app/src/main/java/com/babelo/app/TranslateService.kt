@@ -246,7 +246,7 @@ class TranslateService : Service() {
                 if (phase != PH_OFF) return                                      // synchronous mode owns the sound
                 if (System.currentTimeMillis() - ph.t > 25000) { st[8]++; saveStats("(фраза устарела, пропущена)"); return }
                 // pausing only makes sense for a player we control; radio / live streams / no access -> keep playing
-                val canPause = Cfg.mode(this@TranslateService) == "interrupted" && player != null && ph.endPos != null
+                val canPause = Cfg.effectiveMode(this@TranslateService) == "interrupted" && player != null && ph.endPos != null
                 var pipelined = false
                 if (canPause) gate = true
                 try {
@@ -334,7 +334,7 @@ class TranslateService : Service() {
             val modeWatch = launch {                                       // режим «непрерывный» включает подгрузку сам
                 var lastMode = ""
                 while (isActive) {
-                    val m = Cfg.mode(this@TranslateService)
+                    val m = Cfg.effectiveMode(this@TranslateService)
                     if (m != lastMode) {
                         lastMode = m
                         if (m == "continuous") startSync() else if (syncOn) stopSync()
@@ -653,6 +653,7 @@ class TranslateService : Service() {
     private fun stopTranslating() {
         val was = running
         running = false
+        Cfg.liveSession = false
         stopSync()
         job?.cancel(); job = null
         runCatching { recRef?.stop(); recRef?.release() }; recRef = null

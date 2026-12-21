@@ -51,7 +51,16 @@ object Toggle {
     fun needsOwnPlayer(ctx: Context): Boolean = Cfg.mode(ctx) == "continuous" && !OwnPlayerActivity.isActive()   // like on Windows: continuous translation always plays in our own window
     fun begin(c: Context, direct: Boolean = false) {
         val ctx = c.applicationContext
+        if (!TranslateService.running) Cfg.liveSession = false
         if (!direct && needsOwnPlayer(ctx)) { if (AutoLink.fresh()) OwnPlayerActivity.open(ctx, null, true) else AutoLink.start(ctx); return }
+        start(ctx)
+    }
+
+    /** Видео из приложения, у которого нет ссылки (TikTok, Instagram и т. п.): переводим «вживую» по звуку приложения — любое видео. */
+    fun startLive(c: Context) {
+        val ctx = c.applicationContext
+        Cfg.liveSession = true
+        android.widget.Toast.makeText(ctx, "У этого видео нет ссылки — перевожу «вживую» по звуку приложения", android.widget.Toast.LENGTH_LONG).show()
         start(ctx)
     }
 
