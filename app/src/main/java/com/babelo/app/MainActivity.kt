@@ -265,24 +265,26 @@ class MainActivity : Activity() {
     private fun buildHome(root: LinearLayout) {
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) } }   // карточки занимают всё свободное место: меню на весь экран
         val nm = AppNames.of(com.babelo.app.sv.uiCode(this))          // названия — на языке меню пользователя
+        // beautiful full-width button: banner on the left, name (menu language) and arrow on the right
         fun cell(res: Int, name: String, soon: Boolean, a: () -> Unit) = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; background = rounded(th.panel, 14, th.accent)
-            setPadding(dp(4), dp(4), dp(4), dp(6))
-            layoutParams = LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) }
-            addView(ImageView(this@MainActivity).apply { setImageResource(res); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER }, LinearLayout.LayoutParams(-1, 0, 1f))
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(6), dp(6), dp(12), dp(6))
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.rgb(46, 66, 120), Color.rgb(24, 34, 70))).apply { cornerRadius = dp(18).toFloat(); setStroke(dp(2), Color.rgb(70, 110, 190)) }
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(dp(2), dp(4), dp(2), dp(4)) }
+            addView(ImageView(this@MainActivity).apply { setImageResource(res); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER; if (soon) alpha = 0.55f },
+                LinearLayout.LayoutParams(0, -1, 1.55f))
             addView(TextView(this@MainActivity).apply {
-                text = if (soon) "$name · ${nm[4]}" else name; textSize = 12.5f; gravity = Gravity.CENTER
-                setTextColor(if (soon) th.dim else th.fg); typeface = Typeface.DEFAULT_BOLD; setPadding(0, dp(4), 0, 0)
-            })
+                text = if (soon) "$name\n${nm[4]}" else name; textSize = 17f; gravity = Gravity.CENTER_VERTICAL; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(if (soon) Color.GRAY else Color.WHITE); setPadding(dp(14), 0, dp(6), 0)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(TextView(this@MainActivity).apply { text = "▶"; textSize = 20f; setTextColor(if (soon) Color.GRAY else Color.rgb(255, 216, 107)) })
             setOnClickListener { a() }
         }
         val soon = { Toast.makeText(this, "Это направление появится в следующих версиях", Toast.LENGTH_SHORT).show() }
-        grid.addView(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
-            addView(cell(R.drawable.card_tt, nm[0], false) { startActivity(Intent(this@MainActivity, com.babelo.app.tt.TtActivity::class.java)) })
-            addView(cell(R.drawable.card_vt, nm[1], false) { go("vt") }) })
-        grid.addView(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
-            addView(cell(R.drawable.card_sv, nm[2], false) { startActivity(Intent(this@MainActivity, com.babelo.app.sv.SvActivity::class.java)) })
-            addView(cell(R.drawable.card_st, nm[3], true, soon)) })
+        grid.addView(cell(R.drawable.card_tt, nm[0], false) { startActivity(Intent(this@MainActivity, com.babelo.app.tt.TtActivity::class.java)) })
+        grid.addView(cell(R.drawable.card_vt, nm[1], false) { go("vt") })
+        grid.addView(cell(R.drawable.card_sv, nm[2], false) { startActivity(Intent(this@MainActivity, com.babelo.app.sv.SvActivity::class.java)) })
+        grid.addView(cell(R.drawable.card_st, nm[3], true, soon))
         root.addView(grid)
 
         val mc = card(root, "Режим перевода (для всех направлений)")

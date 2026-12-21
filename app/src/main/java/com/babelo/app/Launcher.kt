@@ -37,16 +37,19 @@ object Launcher {
         })
         panel.addView(header)
         val nm = AppNames.of(com.babelo.app.sv.uiCode(ctx))                // названия — на языке меню пользователя
+        // beautiful full-width button: banner on the left, name (menu language) and arrow on the right
         fun cell(res: Int, name: String, soon: Boolean, a: () -> Unit) = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(3), dp(3), dp(3), dp(5))
-            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.rgb(40, 40, 50)); setStroke(dp(1), Color.rgb(90, 90, 110)) }
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) }
-            addView(ImageView(ctx).apply { setImageResource(res); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER },
-                LinearLayout.LayoutParams(-1, 0, 1f))
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(6), dp(6), dp(12), dp(6))
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.rgb(46, 66, 120), Color.rgb(24, 34, 70))).apply { cornerRadius = dp(18).toFloat(); setStroke(dp(2), Color.rgb(70, 110, 190)) }
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(dp(4), dp(5), dp(4), dp(5)) }
+            addView(ImageView(ctx).apply { setImageResource(res); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER; if (soon) alpha = 0.55f },
+                LinearLayout.LayoutParams(0, -1, 1.55f))
             addView(TextView(ctx).apply {
-                text = if (soon) "$name · ${nm[4]}" else name; textSize = 12f; gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD
-                setTextColor(if (soon) Color.GRAY else Color.WHITE); setPadding(0, dp(3), 0, 0)
-            })
+                text = if (soon) "$name\n${nm[4]}" else name; textSize = 17f; gravity = Gravity.CENTER_VERTICAL; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(if (soon) Color.GRAY else Color.WHITE); setPadding(dp(14), 0, dp(6), 0)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(TextView(ctx).apply { text = "▶"; textSize = 20f; setTextColor(if (soon) Color.GRAY else Color.rgb(255, 216, 107)) })
             setOnClickListener { a() }
         }
         val soon = { Toast.makeText(ctx, "Это направление появится в следующих версиях", Toast.LENGTH_SHORT).show() }
@@ -55,13 +58,11 @@ object Launcher {
             // the video app is still in front: take the link of its video now, then open the page of Video Translation
             if (!TranslateService.running && Cfg.mode(ctx) == "continuous") AutoLink.prefetch(ctx) { MainActivity.openVt(ctx) } else MainActivity.openVt(ctx) }
         val vtName = if (running) "${nm[1]} · ${nm[5]}" else nm[1]
-        panel.addView(LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
-            addView(cell(R.drawable.card_tt, nm[0], false) { hide(ctx); ctx.startActivity(Intent(ctx, com.babelo.app.tt.TtActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
-            addView(cell(R.drawable.card_vt, vtName, false, vtAction)) })
-        panel.addView(LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
-            addView(cell(R.drawable.card_sv, nm[2], false) {
-                hide(ctx); ctx.startActivity(Intent(ctx, com.babelo.app.sv.SvActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
-            addView(cell(R.drawable.card_st, nm[3], true, soon)) })
+        panel.addView(cell(R.drawable.card_tt, nm[0], false) { hide(ctx); ctx.startActivity(Intent(ctx, com.babelo.app.tt.TtActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
+        panel.addView(cell(R.drawable.card_vt, vtName, false, vtAction))
+        panel.addView(cell(R.drawable.card_sv, nm[2], false) {
+            hide(ctx); ctx.startActivity(Intent(ctx, com.babelo.app.sv.SvActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
+        panel.addView(cell(R.drawable.card_st, nm[3], true, soon))
         panel.addView(TextView(ctx).apply {
             text = "⚙ Все настройки"; textSize = 14f; gravity = Gravity.CENTER; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
             setPadding(0, dp(10), 0, dp(4))
