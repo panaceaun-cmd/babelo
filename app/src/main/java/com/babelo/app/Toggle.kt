@@ -24,8 +24,7 @@ object Toggle {
         val ctx = c.applicationContext
         if (Cfg.closed(ctx)) {                                       // started again after a full close
             Cfg.p(ctx).edit().putBoolean("closed", false).apply()
-            GestureService.instance?.refresh()
-            if (Cfg.p(ctx).getBoolean("bubble", false)) FloatingButton.show(ctx)
+            if (Cfg.p(ctx).getBoolean("bubble", true)) FloatingButton.show(ctx)
         }
         val now = SystemClock.uptimeMillis()
         val quick = now - lastFire < windowMs
@@ -94,7 +93,6 @@ object FullClose {
         SubtitleOverlay.enabled = false; SubtitleOverlay.hide(ctx)
         if (TranslateService.running || TranslateService.armed)          // stops translation, capture permission, notification
             runCatching { ctx.startService(Intent(ctx, TranslateService::class.java).setAction(TranslateService.ACTION_QUIT)) }
-        GestureService.instance?.refresh()
         Handler(Looper.getMainLooper()).postDelayed({                    // then the whole process ends (memory freed)
             Duck.restore(ctx); Engines.release()
             android.os.Process.killProcess(android.os.Process.myPid())

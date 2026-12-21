@@ -5,12 +5,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
 
 /**
- * "No links": takes the address of the video that is open in front of you by itself (accessibility service):
- * a browser - reads its address bar; the YouTube app - presses Share -> Copy link. Then the video opens in our own window.
+ * "No links": takes the address of the video from the media session of the phone; when there is none, the video is translated live by its sound.
  */
 object AutoLink {
     private val h = Handler(Looper.getMainLooper())
@@ -29,12 +27,10 @@ object AutoLink {
     /** Grab the link of the video that is in front RIGHT NOW (call it while the video app is still on screen), then done(). */
     fun prefetch(ctx: Context, delayMs: Long = 350, done: () -> Unit) {
         freshAt = 0L                                                    // ссылка от прежнего видео не должна подставляться к новому
-        info(ctx, "старт: служба=${GestureService.instance != null}")
+        info(ctx, "старт")
         // 1) the player of the phone often tells which video it plays (address / id in the metadata of its media session)
         fromSession(ctx)?.let { u -> put(ctx, u); info(ctx, "ссылка из медиа-сессии: $u"); done(); return }
-        val svc = GestureService.instance
-        if (svc == null) { done(); return }
-        h.postDelayed({ run(ctx, svc, done) }, delayMs)
+        done()                                                          // the address is not on the media session: the caller translates by sound
     }
 
     private fun put(ctx: Context, u: String) {
@@ -54,22 +50,6 @@ object AutoLink {
     fun closeOriginal(ctx: Context) {
         runCatching { origCtl?.transportControls?.pause(); origCtl?.transportControls?.stop() }
         origCtl = null
-        val svc = GestureService.instance ?: return
-        var tries = 0
-        val t = object : Runnable {
-            override fun run() {
-                var closed = false
-                runCatching {
-                    for (w in svc.windows) {
-                        val r = w.root ?: continue
-                        if (r.packageName?.toString()?.contains("youtube") != true) continue
-                        if (clickByText(r, CLOSE)) { closed = true; info(ctx, "маленькое окно YouTube закрыто"); break }
-                    }
-                }
-                if (!closed && ++tries < 6) h.postDelayed(this, 700)
-            }
-        }
-        h.postDelayed(t, 600)
     }
 
     private val ID = Regex("""^[A-Za-z0-9_-]{11}$""")
@@ -98,67 +78,10 @@ object AutoLink {
 
     /** Take the link and open the video in our own window. */
     fun start(ctx: Context) {
-        if (GestureService.instance == null)
-            Toast.makeText(ctx, "Включите службу «Специальные возможности» (шаг 2) — тогда ссылка берётся сама. Пока вставьте ссылку.", Toast.LENGTH_LONG).show()
         lastPkg = ""
-        prefetch(ctx, 1100) {
-            if (fresh()) OwnPlayerActivity.open(ctx, null, true)
-            else if (linkless(lastPkg)) Toggle.startLive(ctx)               // TikTok и т. п.: ссылки нет — не просим её, а переводим по звуку
-            else OwnPlayerActivity.open(ctx, null, false)
+        prefetch(ctx, 0) {
+            if (fresh()) OwnPlayerActivity.open(ctx, null, true)        // the player told the address of the video
+            else Toggle.startLive(ctx)                                  // no address (TikTok, a browser...): translate by the sound of the app
         }
-    }
-
-    private fun walk(n: AccessibilityNodeInfo?, depth: Int = 0, f: (AccessibilityNodeInfo) -> Unit) {
-        if (n == null || depth > 25) return
-        f(n)
-        for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1, f)
-    }
-
-    private fun addressBar(root: AccessibilityNodeInfo): String? {
-        var found: String? = null
-        walk(root) { n ->
-            if (found != null) return@walk
-            val id = n.viewIdResourceName ?: ""
-            val t = n.text?.toString() ?: ""
-            if (t.isNotEmpty() && (id.contains("url") || id.contains("location") || id.contains("address") || id.contains("omnibox")) && URLS.containsMatchIn(t))
-                found = (if (t.startsWith("http")) t else "https://$t")
-        }
-        return found
-    }
-
-    private fun clickByText(root: AccessibilityNodeInfo?, words: List<String>): Boolean {
-        if (root == null) return false
-        for (w in words) {
-            for (n in root.findAccessibilityNodeInfosByText(w)) {
-                val label = (n.text ?: n.contentDescription)?.toString() ?: continue
-                if (!label.contains(w, true) || label.length > w.length + 25) continue
-                var c: AccessibilityNodeInfo? = n; var k = 0
-                while (c != null && !c.isClickable && k++ < 5) c = c.parent
-                if (c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-            }
-        }
-        return false
-    }
-
-    private fun run(ctx: Context, svc: GestureService, done: () -> Unit) {
-        val root = svc.rootInActiveWindow
-        val pkg = root?.packageName?.toString() ?: ""
-        lastPkg = pkg
-        info(ctx, "окно: ${if (root == null) "недоступно (служба не читает экран — выключите и включите её)" else pkg}")
-        val cm = ctx.getSystemService(ClipboardManager::class.java)
-        root?.let { r -> addressBar(r)?.let { u ->                                              // browser: the address is on screen
-            runCatching { cm.setPrimaryClip(ClipData.newPlainText("url", u)) }; freshAt = System.currentTimeMillis(); done(); return } }
-        if (!pkg.contains("youtube")) { info(ctx, "адресная строка не найдена, это не YouTube"); done(); return }
-        runCatching { cm.setPrimaryClip(ClipData.newPlainText("wait", "babelo-wait")) }         // an old link must not be taken for the new one
-        if (!clickByText(root, SHARE)) { info(ctx, "кнопка «Поделиться» не найдена"); done(); return }
-        info(ctx, "нажато «Поделиться»")
-        var tries = 0
-        val poll = object : Runnable {
-            override fun run() {
-                if (clickByText(svc.rootInActiveWindow, COPY)) { info(ctx, "нажато «Копировать ссылку»"); freshAt = System.currentTimeMillis(); h.postDelayed({ done() }, 700); return }
-                if (++tries < 10) h.postDelayed(this, 350) else { info(ctx, "«Копировать ссылку» не найдено (${svc.rootInActiveWindow?.packageName})"); done() }
-            }
-        }
-        h.postDelayed(poll, 800)
     }
 }

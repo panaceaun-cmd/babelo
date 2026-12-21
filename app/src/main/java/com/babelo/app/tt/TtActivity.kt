@@ -197,7 +197,7 @@ class TtActivity : Activity() {
 
     companion object {
         @Volatile var inst: TtActivity? = null
-        /** «Лекция» идёт — направление работает (значок/жест открывает именно его окно). */
+        /** «Лекция» идёт — направление работает (значок открывает именно его окно). */
         fun working() = inst?.let { it.lecLive && !it.lecPaused } == true
     }
 

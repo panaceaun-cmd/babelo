@@ -32,5 +32,4 @@ object Cfg {
     fun repeats(c: Context) = p(c).getInt("repeats", 1)                   // interrupted: how many times original+translation repeat
     fun subs(c: Context) = p(c).getString("subs", "translated") ?: "translated"   // off / translated / original / both
     fun keepReady(c: Context) = p(c).getBoolean("keep_ready", true)  // keep capture permission alive (ask only once)
-    fun gestureWindowMs(c: Context) = p(c).getInt("gwin", 80)         // time allowed to put 3 fingers down
 }

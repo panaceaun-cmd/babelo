@@ -140,8 +140,7 @@ class MainActivity : Activity() {
         requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.POST_NOTIFICATIONS), 2)
         p = Cfg.p(this)
         p.edit().putBoolean("closed", false).apply()                    // opening Super Translation Panacea wakes everything up again
-        GestureService.instance?.refresh()
-        if (p.getBoolean("bubble", false)) FloatingButton.show(this)
+        if (p.getBoolean("bubble", true)) FloatingButton.show(this)
         val hwNew = Hardware.firstRun(this)
         if (hwNew) dlText = "Проверил телефон: " + Hardware.text(Hardware.check(this)).replace("\n", "; ")
         render()
@@ -229,26 +228,24 @@ class MainActivity : Activity() {
     // ---------- главная: 4 направления + разрешения ----------
     private fun granted(i: Int) = when (i) {
         0 -> Settings.canDrawOverlays(this)
-        1 -> Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)?.contains(packageName) == true
         else -> Settings.Secure.getString(contentResolver, "enabled_notification_listeners")?.contains(packageName) == true
     }
     private fun openPerm(i: Int) = startActivity(when (i) {
         0 -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-        1 -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         else -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
     })
     private fun flowNext() {
-        while (++flowIdx < 3) if (!granted(flowIdx)) { openPerm(flowIdx); return }
+        while (++flowIdx < 2) if (!granted(flowIdx)) { openPerm(flowIdx); return }
         flowIdx = -1
-        Toast.makeText(this, "Все три разрешения выданы ✓", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Оба разрешения выданы ✓", Toast.LENGTH_LONG).show()
         if (page == "home" || page == "settings") render()
     }
 
     /** Раздел «Разрешения (один раз)». На главной виден, пока выданы не все разрешения; когда всё выдано — живёт в настройках. */
     private fun permsCard(root: LinearLayout) {
         val c = card(root, "Разрешения (один раз)")
-        val names = listOf("1. Поверх других окон", "2. Специальные возможности (жест)", "3. Доступ к уведомлениям (плеер)")
-        for (i in 0..2) {
+        val names = listOf("1. Поверх других окон", "2. Доступ к уведомлениям (плеер)")
+        for (i in 0..1) {
             val ok = granted(i)
             c.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; layoutParams = lp(8)
@@ -268,7 +265,7 @@ class MainActivity : Activity() {
 
     }
 
-    private fun allPerms() = (0..2).all { granted(it) }
+    private fun allPerms() = (0..1).all { granted(it) }
 
     private fun buildHome(root: LinearLayout) {
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) } }   // карточки занимают всё свободное место: меню на весь экран
@@ -435,7 +432,7 @@ class MainActivity : Activity() {
             }.start()
         })
         d.addView(btn("4. Разрешить захват звука и показать кнопку", 0) {
-            if (p.getBoolean("bubble", false)) FloatingButton.show(this)
+            if (p.getBoolean("bubble", true)) FloatingButton.show(this)
             askConsent()
         })
     }
@@ -556,9 +553,7 @@ class MainActivity : Activity() {
                 }
             } else Toast.makeText(this, "Потяните шторку вниз → ✎ → перетащите плитку Super Translation Panacea", Toast.LENGTH_LONG).show()
         })
-        sw(g, "Жест: 3 пальца прижать и держать 0,6 с (только пока играет звук)", "gesture", false)
-        slider(g, "Жест: время на постановку трёх пальцев", 40, 200, "gwin", 80) { "$it мс" }
-        sw(g, "Показывать кнопку 🌐 на экране (запасной способ)", "bubble", false) { c ->
+        sw(g, "Показывать кнопку 🌐 на экране", "bubble", true) { c ->
             if (c) FloatingButton.show(this) else FloatingButton.hide(this)
         }
 
@@ -597,11 +592,9 @@ class MainActivity : Activity() {
 
     private fun refreshInfo() {
         val v = info ?: return
-        val on = granted(1); val nl = granted(2)
-        v.text = "Служба Super Translation Panacea: " + (if (on) "включена" else "ВЫКЛЮЧЕНА — нужна только для жеста") +
-            "\nДоступ к уведомлениям: " + (if (nl) "включён" else "ВЫКЛЮЧЕН — без него нет синхронного перевода, паузы и перемотки") +
+        val nl = granted(1)
+        v.text = "Доступ к уведомлениям: " + (if (nl) "включён" else "ВЫКЛЮЧЕН — без него нет синхронного перевода, паузы и перемотки") +
             "\nПоверх других окон: " + (if (granted(0)) "разрешено" else "НЕ РАЗРЕШЕНО") +
-            "\nЖест: " + p.getString("gesture_status", "—") +
             "\nОзвучка: " + p.getString("dub_info", "ещё не звучала") +
             "\nСчётчики: " + p.getString("stats", "—") +
             "\nПоследняя фраза: " + p.getString("last_phrase", "—") +

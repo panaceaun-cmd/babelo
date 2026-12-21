@@ -19,7 +19,7 @@ object Diag {
             append("громкость: ${st("медиа", AudioManager.STREAM_MUSIC)}, ${st("будильник", AudioManager.STREAM_ALARM)}, ${st("связь", AudioManager.STREAM_VOICE_CALL)}\n")
             append("режим звонка: ${am.ringerMode}; Не беспокоить (фильтр): $dnd; гарнитура: ${Route.name(Route.best(c))}\n")
             append("синтезатор речи по умолчанию: $engine\n")
-            append("служба спец. возможностей: ${GestureService.instance != null}; перевод идёт: ${TranslateService.running}\n")
+            append("перевод идёт: ${TranslateService.running}\n")
             append("сохранено muted_vol=${sp.contains("muted_vol")} saved_alarm=${sp.contains("saved_alarm")}\n")
             append("озвучка: ${sp.getString("dub_info", "—")}\n")
             append("статистика: ${sp.getString("stats", "—")}\n")

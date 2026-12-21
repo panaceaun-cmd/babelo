@@ -92,7 +92,6 @@ class TranslateService : Service() {
         getSharedPreferences("b", MODE_PRIVATE).edit().putString("last_error", "${t.javaClass.simpleName}: ${t.message}").apply()
 
     private fun notifyState() {
-        GestureService.instance?.refresh()
         runCatching { TileService.requestListeningState(this, ComponentName(this, BabeloTile::class.java)) }
     }
 
@@ -661,7 +660,7 @@ class TranslateService : Service() {
         if (paused) { runCatching { MediaBridge.play(this, playerRef) }; paused = false }   // resume the video we paused
         SubtitleOverlay.enabled = false; SubtitleOverlay.hide(this); MenuOverlay.hide(this)
         if (was) {
-            notifyState(); updateNotif("Super Translation Panacea готов — нажмите кнопку или сделайте жест")
+            notifyState(); updateNotif("Super Translation Panacea готов — нажмите кнопку 🌐")
             releaseJob = scope.launch { delay(180_000); if (!running) Engines.release() }   // free memory when idle
         }
     }
