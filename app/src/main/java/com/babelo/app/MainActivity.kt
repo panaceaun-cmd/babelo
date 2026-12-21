@@ -23,6 +23,7 @@ import android.speech.tts.Voice
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.*
 import kotlinx.coroutines.runBlocking
 
@@ -155,11 +156,12 @@ class MainActivity : Activity() {
     private fun render() {
         th = Theme.colors(this)
         window.statusBarColor = th.bg; window.navigationBarColor = th.bg
+        goFullScreen()
         info = null; voiceSp = null; statusTv = null; barPb = null; btnN = 0
         val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(26), dp(14), dp(16))
+            orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(8), dp(14), dp(16))
             setOnApplyWindowInsetsListener { v, ins ->                                 // ровно под строкой состояния — баннер поднят выше
-                v.setPadding(dp(14), ins.systemWindowInsetTop + dp(2), dp(14), maxOf(dp(12), ins.systemWindowInsetBottom)); ins }
+                v.setPadding(dp(14), (ins.displayCutout?.safeInsetTop ?: 0) + dp(2), dp(14), maxOf(dp(12), ins.systemWindowInsetBottom)); ins }
         }
         header(root)
         when (page) { "vt" -> buildVt(root); "settings" -> buildSettings(root); else -> buildHome(root) }
@@ -167,6 +169,15 @@ class MainActivity : Activity() {
         root.requestApplyInsets()
         if (page == "vt") fillVoices()
         showDl()
+    }
+
+    /** На весь экран: строка состояния скрыта (свайп сверху показывает её на миг), баннер у самого верха. */
+    private fun goFullScreen() {
+        if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.let { it.hide(android.view.WindowInsets.Type.statusBars()); it.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
+        }
     }
 
     private fun header(root: LinearLayout) {
@@ -252,13 +263,13 @@ class MainActivity : Activity() {
     private fun allPerms() = (0..2).all { granted(it) }
 
     private fun buildHome(root: LinearLayout) {
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = lp(8) }
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) } }   // карточки занимают всё свободное место: меню на весь экран
         val nm = AppNames.of(com.babelo.app.sv.uiCode(this))          // названия — на языке меню пользователя
         fun cell(res: Int, name: String, soon: Boolean, a: () -> Unit) = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; background = rounded(th.panel, 14, th.accent)
             setPadding(dp(4), dp(4), dp(4), dp(6))
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) }
-            addView(ImageView(this@MainActivity).apply { setImageResource(res); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER })
+            layoutParams = LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) }
+            addView(ImageView(this@MainActivity).apply { setImageResource(res); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER }, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(TextView(this@MainActivity).apply {
                 text = if (soon) "$name · ${nm[4]}" else name; textSize = 12.5f; gravity = Gravity.CENTER
                 setTextColor(if (soon) th.dim else th.fg); typeface = Typeface.DEFAULT_BOLD; setPadding(0, dp(4), 0, 0)
@@ -266,10 +277,10 @@ class MainActivity : Activity() {
             setOnClickListener { a() }
         }
         val soon = { Toast.makeText(this, "Это направление появится в следующих версиях", Toast.LENGTH_SHORT).show() }
-        grid.addView(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL
+        grid.addView(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
             addView(cell(R.drawable.card_tt, nm[0], false) { startActivity(Intent(this@MainActivity, com.babelo.app.tt.TtActivity::class.java)) })
             addView(cell(R.drawable.card_vt, nm[1], false) { go("vt") }) })
-        grid.addView(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL
+        grid.addView(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
             addView(cell(R.drawable.card_sv, nm[2], false) { startActivity(Intent(this@MainActivity, com.babelo.app.sv.SvActivity::class.java)) })
             addView(cell(R.drawable.card_st, nm[3], true, soon)) })
         root.addView(grid)
