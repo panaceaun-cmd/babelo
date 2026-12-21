@@ -269,8 +269,6 @@ class MainActivity : Activity() {
         c.addView(btn("4. Разрешить захват звука", 0) { askConsent() })
         c.addView(txt("Аудио и уведомления система спросит при первом запуске. Захват звука — один раз после запуска.", 12.5f, th.dim))
 
-        val s = card(root, "Состояние")
-        info = txt("", 12.5f, th.dim, false, 6); s.addView(info); refreshInfo()
         val upd = txt("", 13f, th.warn)
         root.addView(btn("Обновить приложение (сборка ${Updater.current(this)})", 1) { Updater.run(this) { t -> upd.text = t } })
         root.addView(upd)
