@@ -236,7 +236,6 @@ class TtActivity : Activity() {
         }
         val topRow = LinearLayout(this).apply {
             gravity = Gravity.END
-            addView(icon("🔊", Color.WHITE) { speak(topText, dst()) })
             addView(icon("⧉", Color.WHITE) { copy(topText) })
             addView(icon("✎", Color.WHITE) { editText(false) })
         }
@@ -244,7 +243,13 @@ class TtActivity : Activity() {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
             background = TtTheme.panel(::dp); rotation = 180f; setPadding(dp(16), dp(16), dp(16), dp(8))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-            addView(micTop); addView(topTv); addView(topRow)
+            addView(LinearLayout(this@TtActivity).apply {                   // [🔊 озвучить] [микрофон] [пусто в размер кнопки] — микрофон по центру
+                gravity = Gravity.CENTER
+                addView(circle("🔊", LIGHT, 60) { speak(topText, dst()) })
+                addView(micTop)
+                addView(View(this@TtActivity).apply { layoutParams = LinearLayout.LayoutParams(dp(60 + 24), 1) })
+            })
+            addView(topTv); addView(topRow)
         }
 
         // нижняя половина
@@ -256,8 +261,8 @@ class TtActivity : Activity() {
                 setOnClickListener { com.babelo.app.Launcher.show(applicationContext); finish() }
             })
             addView(icon("★", TEAL) { fav() }); addView(spacer())
-            addView(icon("🔊", TEAL) { speak(botText, src()) })
             addView(icon("⧉", TEAL) { copy(botText) })
+            addView(icon("🕘", TEAL) { showHist(false) })
             addView(icon("✎", TEAL) { editText(true) })
             addView(icon("🎓", TEAL) { showLecture() })
             addView(icon("🎙", TEAL) { showDictaphone() })
@@ -281,9 +286,9 @@ class TtActivity : Activity() {
         micBot = MicView(this, 104, 68, micRes).apply { setOnClickListener { listen(0) } }
         val bar = LinearLayout(this).apply {
             gravity = Gravity.CENTER
-            addView(circle("🕘", LIGHT, 52) { showHist(false) })
+            addView(circle("🔊", LIGHT, 60) { speak(botText, src()) })
             addView(micBot)
-            addView(circle("✕", TtTheme.chip2, 52) { clearAll() })
+            addView(circle("✕", TtTheme.chip2, 60) { clearAll() })
         }
         spSrc = makeSpinner(0, "lang_src")
         spDst = makeSpinner(1, "lang_dst")
