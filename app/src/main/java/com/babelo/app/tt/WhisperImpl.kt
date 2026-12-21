@@ -18,10 +18,11 @@ class WhisperImpl : OfflineAsr {
     override fun load(modelDir: String, lang: String, maxLoaded: Int): Boolean {
         if (loadedDir != modelDir) { releaseAll(); loadedDir = modelDir }
         if (recs.containsKey(lang)) return true
-        val d = File(modelDir)
-        val enc = d.walkTopDown().firstOrNull { it.isFile && it.name.endsWith("encoder.int8.onnx") } ?: return false
-        val dec = d.walkTopDown().firstOrNull { it.isFile && it.name.endsWith("decoder.int8.onnx") } ?: return false
-        val tok = d.walkTopDown().firstOrNull { it.isFile && it.name.endsWith("tokens.txt") } ?: return false
+        val d = File(modelDir.substringBefore('#'))
+        val pre = modelDir.substringAfter('#', "")                     // общая папка whisper: файлы «<размер>-encoder.int8.onnx» и т.д.
+        val enc = d.walkTopDown().firstOrNull { it.isFile && it.name == (if (pre.isEmpty()) it.name else "$pre-encoder.int8.onnx") && it.name.endsWith("encoder.int8.onnx") } ?: return false
+        val dec = d.walkTopDown().firstOrNull { it.isFile && it.name == (if (pre.isEmpty()) it.name else "$pre-decoder.int8.onnx") && it.name.endsWith("decoder.int8.onnx") } ?: return false
+        val tok = d.walkTopDown().firstOrNull { it.isFile && it.name == (if (pre.isEmpty()) it.name else "$pre-tokens.txt") && it.name.endsWith("tokens.txt") } ?: return false
         if (enc.length() < 1_000_000L || dec.length() < 1_000_000L || tok.length() < 100L) return false
         while (recs.size >= maxOf(1, maxLoaded)) {
             val k = recs.keys.first()

@@ -102,7 +102,7 @@ class TtActivity : Activity() {
     )
 
     // нейросетевые голоса Piper (офлайн)
-    private val voices: Map<String, List<Voice>> = mapOf(
+    private val voicesOld: Map<String, List<Voice>> = mapOf(
         "ru" to listOf(
             Voice("irina", "Ирина (жен.)", "vits-piper-ru_RU-irina-medium"),
             Voice("denis", "Денис (муж.)", "vits-piper-ru_RU-denis-medium"),
@@ -115,6 +115,11 @@ class TtActivity : Activity() {
         "de" to listOf(Voice("thorsten", "Thorsten (муж.)", "vits-piper-de_DE-thorsten-medium")),
         "fr" to listOf(Voice("siwis", "Siwis (жен.)", "vits-piper-fr_FR-siwis-medium"))
     )
+    /** Общая база голосов: тот же каталог и те же файлы, что у остальных направлений (ModelStore). */
+    private fun voicesFor(key: String): List<Voice> =
+        com.babelo.app.ModelStore.voicesFor(key).map { Voice(it.id, it.label, it.archive) }
+    private val voices: Map<String, List<Voice>> get() = langs.map { it.tag.substringBefore('-') }.distinct()
+        .associateWith { voicesFor(it) }.filterValues { it.isNotEmpty() }
     private val sampleText = mapOf(
         "ru" to "Здравствуйте! Это проверка голоса.", "en" to "Hello! This is a voice test.",
         "es" to "¡Hola! Esto es una prueba de voz.", "de" to "Hallo! Das ist ein Stimmtest.",
@@ -204,6 +209,8 @@ class TtActivity : Activity() {
         val inf = IntentFilter(ACTION_INSTALL)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(installReceiver, inf, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(installReceiver, inf)
+        thread { runCatching { com.babelo.app.ModelStore.loadCatalog(this) }; runOnUiThread { runCatching { runSetup() } } }   // полный каталог голосов (все языки)
+        thread { migrateOldModels() }
         initTts("com.google.android.tts")
         // освободить место: удалить старые офлайн-модели (Vosk, ИИ-перевод)
         thread { File(filesDir, "vosk").deleteRecursively(); File(filesDir, "llm").deleteRecursively() }
@@ -500,7 +507,7 @@ class TtActivity : Activity() {
         WModel("turbo", "Whisper large-v3-turbo — высокое качество, долго", "soniqo/Whisper-Large-v3-Turbo-ONNX", "turbo", 643, 344),
         WModel("large-v3", "Whisper large-v3 — максимум качества, очень долго", "csukuangfj/sherpa-onnx-whisper-large-v3", "large-v3", 767, 1010))
     private fun wmodel(id: String) = wmodels.firstOrNull { it.id == id } ?: wmodels.first { it.id == "small" }
-    private fun whisperSize() = prefs.getString("whisper", "small") ?: "small"
+    private fun whisperSize() = prefs.getString("whisper", com.babelo.app.Cfg.whisper(this)) ?: "small"
     private fun whisperMb(id: String) = wmodel(id).encMb + wmodel(id).decMb
     private fun isParakeet(id: String = whisperSize()) = wmodel(id).kind == "parakeet"
     // Whisper всегда работает с явным языком (так меньше «бреда»); Parakeet определяет язык сам
@@ -508,8 +515,13 @@ class TtActivity : Activity() {
     private fun maxLoadedFor(size: String) = if (isParakeet(size) || size == "large-v3") 1 else 2
     private val parakeetLangs = setOf("bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt",
         "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk")
-    private fun whisperDir(size: String) = File(filesDir, "whisper/$size")
-    private fun whisperReady(size: String = whisperSize()) = File(whisperDir(size), ".ok").exists()
+    // общая база: Whisper — в <общая папка>/whisper (файлы «<размер>-…»), Parakeet — в <общая папка>/parakeet
+    private fun modelsRoot() = com.babelo.app.ModelStore.root(this)
+    private fun whisperDir(size: String) = if (isParakeet(size)) File(modelsRoot(), "parakeet") else com.babelo.app.ModelStore.whisperPath(this)
+    private fun modelFiles(size: String): List<String> { val m = wmodel(size)
+        return m.files ?: listOf("${m.prefix}-encoder.int8.onnx", "${m.prefix}-decoder.int8.onnx", "${m.prefix}-tokens.txt") }
+    private fun whisperReady(size: String = whisperSize()) = modelFiles(size).all { File(whisperDir(size), it).length() > 0 }
+    private fun deleteModel(size: String) { if (isParakeet(size)) whisperDir(size).deleteRecursively() else modelFiles(size).forEach { File(whisperDir(size), it).delete() } }
 
     private fun fetchFile(url: String, dest: File, onPct: (Int) -> Unit) {
         if (dest.exists() && dest.length() > 0) { onPct(100); return }
@@ -543,11 +555,11 @@ class TtActivity : Activity() {
         val k = "Распознавание речи офлайн (${m.id})"
         if (tasks.containsKey(k)) return
         val need = (m.encMb + m.decMb) * 1048576L * 12 / 10
-        if (filesDir.usableSpace < need) { note("Недостаточно места: нужно около ${need / 1048576} МБ свободно."); return }
+        if (modelsRoot().apply { mkdirs() }.usableSpace < need) { note("Недостаточно места: нужно около ${need / 1048576} МБ свободно."); return }
         taskStart(k, 0, 7200000)
         thread {
             try {
-                val dir = whisperDir(size); dir.mkdirs(); File(dir, ".ok").delete()
+                val dir = whisperDir(size); dir.mkdirs()
                 val base = "https://huggingface.co/${m.repo}/resolve/main/"
                 val names = m.files ?: listOf("${m.prefix}-encoder.int8.onnx", "${m.prefix}-decoder.int8.onnx", "${m.prefix}-tokens.txt")
                 val sizesMb = if (m.files != null) listOf(m.encMb.toDouble(), 12.0, 6.0, 0.1)
@@ -563,7 +575,6 @@ class TtActivity : Activity() {
                         runOnUiThread { taskStart(k, total) }
                     }
                 }
-                File(dir, ".ok").writeText("ok")
                 runOnUiThread {
                     taskDone(k, "Модель распознавания «${m.id}» скачана ✓")
                     if (size == whisperSize()) preloadAsr()
@@ -619,7 +630,7 @@ class TtActivity : Activity() {
         val maxN = maxLoadedFor(size)
         val b = Bundle().apply {
             putString("engine", wmodel(size).kind)
-            putString("dir", whisperDir(size).absolutePath)
+            putString("dir", whisperDir(size).absolutePath + (if (isParakeet(size)) "" else "#" + wmodel(size).prefix))
             putString("lang", lang)
             putInt("max", maxN)
         }
@@ -847,11 +858,11 @@ class TtActivity : Activity() {
                 note("Используется модель: ${m.id}")
             })
             addView(btn("Удалить", Color.parseColor("#C62828")) {
-                val sel = selected().filter { whisperDir(it.id).exists() }
+                val sel = selected().filter { whisperReady(it.id) }
                 if (sel.isEmpty()) { note("Нечего удалять."); return@btn }
                 releaseAsr()
                 thread {
-                    sel.forEach { whisperDir(it.id).deleteRecursively() }
+                    sel.forEach { deleteModel(it.id) }
                     runOnUiThread { refresh(); note("Удалено: " + sel.joinToString { it.id }) }
                 }
             })
@@ -1828,12 +1839,13 @@ class TtActivity : Activity() {
     private val neuralLock = Any()
     private var loadedModel = ""
 
-    private fun voiceDir(v: Voice) = File(filesDir, "piper/" + v.model)
-    private fun voiceReady(v: Voice) = File(voiceDir(v), ".ok").exists()
+    private fun voiceDir(v: Voice) = File(modelsRoot(), "piper/" + v.id)
+    private fun voiceReady(v: Voice) = File(voiceDir(v), "model.onnx").exists() && File(modelsRoot(), "espeak-ng-data").exists()
     private fun selectedVoice(l: Lang): Voice? {
         val key = l.tag.substringBefore('-')
-        val list = voices[key] ?: return null
-        val id = prefs.getString("voice_$key", list[0].id)
+        val list = voicesFor(key); if (list.isEmpty()) return null
+        val id = com.babelo.app.Cfg.voiceId(this, key)                   // выбор голоса общий для всех направлений
+        if (id == null || id.startsWith("sys")) return null              // «системный голос телефона»
         return list.firstOrNull { it.id == id } ?: list[0]
     }
 
@@ -1924,30 +1936,9 @@ class TtActivity : Activity() {
         taskStart(k, 0, 1800000)
         thread {
             try {
-                val arch = File(cacheDir, v.model + ".tar.bz2")
-                val c = URL("https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${v.model}.tar.bz2")
-                    .openConnection() as HttpURLConnection
-                c.connectTimeout = 20000; c.readTimeout = 30000
-                if (c.responseCode != 200) throw Exception("HTTP ${c.responseCode}")
-                val total = c.contentLengthLong
-                c.inputStream.use { inp ->
-                    arch.outputStream().use { out ->
-                        val buf = ByteArray(1 shl 16); var done = 0L; var last = -1
-                        while (true) {
-                            val n = inp.read(buf); if (n < 0) break
-                            out.write(buf, 0, n); done += n
-                            if (total > 0) {
-                                val p = (done * 90 / total).toInt()
-                                if (p != last) { last = p; runOnUiThread { taskStart(k, p) } }
-                            }
-                        }
-                    }
-                }
-                runOnUiThread { taskStart(k, 92) }
-                val dir = voiceDir(v); dir.deleteRecursively(); dir.mkdirs()
-                untarBz2(arch, dir); arch.delete()
-                File(dir, ".ok").writeText("ok")
-                runOnUiThread { taskDone(k, "Голос «${v.title}» установлен ✓ Он работает без интернета."); then?.invoke() }
+                val sv = com.babelo.app.ModelStore.Voice(v.id, v.title, v.model)
+                com.babelo.app.ModelStore.downloadVoice(this, sv) { p -> runOnUiThread { taskStart(k, p) } }
+                runOnUiThread { taskDone(k, "Голос «${v.title}» установлен ✓ Он работает без интернета и общий для всех направлений."); then?.invoke() }
             } catch (e: Throwable) {
                 runOnUiThread { taskDone(k, "Не удалось скачать голос «${v.title}»: ${e.message}") }
             }
@@ -1992,6 +1983,32 @@ class TtActivity : Activity() {
         XD(this).setTitle("Проверка озвучки").setMessage(msg).setPositiveButton("OK", null).show()
     }
 
+    /** Один раз: модели и голоса, скачанные раньше отдельно в переводчике, переносятся в общую базу. */
+    private fun migrateOldModels() {
+        try {
+            val root = modelsRoot()
+            File(filesDir, "whisper").listFiles()?.forEach { d ->
+                if (!d.isDirectory || !File(d, ".ok").exists()) return@forEach
+                val par = d.name == "parakeet"
+                val dst = if (par) File(root, "parakeet") else File(root, "whisper")
+                d.walkTopDown().filter { it.isFile && (it.name.endsWith(".onnx") || it.name.endsWith("tokens.txt")) }.forEach { f ->
+                    val target = File(dst, if (par) f.name else (if (f.name.startsWith(d.name + "-")) f.name else d.name + "-" + f.name.substringAfter('-', f.name)))
+                    if (!target.exists()) { target.parentFile!!.mkdirs(); f.copyTo(target) }
+                }
+                d.deleteRecursively()
+            }
+            File(filesDir, "piper").listFiles()?.forEach { d ->
+                val onnx = d.walkTopDown().firstOrNull { it.isFile && it.name.endsWith(".onnx") } ?: return@forEach
+                val id = d.name.removePrefix("vits-piper-")
+                val vd = File(root, "piper/$id")
+                if (!File(vd, "model.onnx").exists()) { vd.mkdirs(); onnx.copyTo(File(vd, "model.onnx")); File(onnx.parentFile, "tokens.txt").takeIf { it.exists() }?.copyTo(File(vd, "tokens.txt"), true) }
+                val es = File(onnx.parentFile, "espeak-ng-data")
+                if (es.exists() && !File(root, "espeak-ng-data").exists()) es.copyRecursively(File(root, "espeak-ng-data"))
+                d.deleteRecursively()
+            }
+        } catch (e: Throwable) { }
+    }
+
     private fun showVoiceDialog() {
         val neuralOn = prefs.getString("tts", "neural") == "neural"
         val items = arrayOf(
@@ -2014,20 +2031,20 @@ class TtActivity : Activity() {
     }
 
     private fun pickVoiceLang() {
-        val ls = langs.filter { voices.containsKey(it.tag.substringBefore('-')) }
+        val ls = langs.filter { voicesFor(it.tag.substringBefore('-')).isNotEmpty() }
         val labels = ls.map { it.name + " — " + (selectedVoice(it)?.title ?: "") }.toTypedArray()
         XD(this).setTitle("Язык озвучки").setItems(labels) { _, i -> showVoices(ls[i]) }.show()
     }
 
     private fun showVoices(l: Lang) {
         val key = l.tag.substringBefore('-')
-        val list = voices[key] ?: return
-        val cur = list.indexOf(selectedVoice(l))
+        val list = voicesFor(key); if (list.isEmpty()) return
+        val cur = list.indexOfFirst { it.id == selectedVoice(l)?.id }
         val labels = list.map { it.title + if (voiceReady(it)) "   ✓ скачан" else "   — скачать (~70 МБ)" }.toTypedArray()
         XD(this).setTitle("Голос: ${l.name}")
             .setSingleChoiceItems(labels, cur) { d, i ->
                 val v = list[i]
-                prefs.edit().putString("voice_$key", v.id).putString("tts", "neural").apply()
+                com.babelo.app.Cfg.p(this).edit().putString("voice_$key", v.id).apply(); prefs.edit().putString("tts", "neural").apply()
                 d.dismiss()
                 if (voiceReady(v)) sample(l) else downloadVoice(v) { sample(l) }
             }.show()

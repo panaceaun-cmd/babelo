@@ -20,7 +20,7 @@ class PiperImpl : NeuralTts {
         val vits = OfflineTtsVitsModelConfig(
             model = onnx.absolutePath,
             tokens = File(dir, "tokens.txt").absolutePath,
-            dataDir = File(dir, "espeak-ng-data").absolutePath
+            dataDir = listOf(File(dir, "espeak-ng-data"), File(dir.parentFile?.parentFile, "espeak-ng-data")).firstOrNull { it.exists() }?.absolutePath ?: File(dir, "espeak-ng-data").absolutePath
         )
         val mc = OfflineTtsModelConfig(vits = vits, numThreads = 2, debug = false, provider = "cpu")
         try { tts?.release() } catch (e: Throwable) { }

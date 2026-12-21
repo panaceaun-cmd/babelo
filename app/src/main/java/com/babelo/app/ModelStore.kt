@@ -101,10 +101,21 @@ object ModelStore {
         if ("voice_$lang" in miss) {
             val v = voice(c, lang); val tmp = File(c.cacheDir, "voice.tar.bz2")
             get(T + v.archive + ".tar.bz2", tmp) { p -> onProgress(base + p * span / 100, "Голос: ${v.label}") }
-            untar(tmp, c, lang); tmp.delete()
+            untar(tmp, c, voiceDir(c, lang)); tmp.delete()
         }
         onProgress(100, "Готово")
     }
+
+    fun voiceDirOf(c: Context, v: Voice) = File(root(c), "piper/" + v.id)
+    fun voiceInstalled(c: Context, v: Voice) = File(voiceDirOf(c, v), "model.onnx").exists() && File(root(c), "espeak-ng-data").exists()
+    /** Общая база: голос скачивается в ту же папку, что и для остальных направлений (blocking, в фоновом потоке). */
+    fun downloadVoice(c: Context, v: Voice, onProgress: (Int) -> Unit) {
+        if (voiceInstalled(c, v)) { onProgress(100); return }
+        val tmp = File(c.cacheDir, "voice.tar.bz2")
+        get(T + v.archive + ".tar.bz2", tmp) { p -> onProgress(p * 95 / 100) }
+        untar(tmp, c, voiceDirOf(c, v)); tmp.delete(); onProgress(100)
+    }
+    fun whisperPath(c: Context) = File(root(c), "whisper")
 
     private fun get(url: String, out: File, p: (Int) -> Unit) {
         if (out.exists() && out.length() > 0) { p(100); return }
@@ -120,8 +131,7 @@ object ModelStore {
         part.renameTo(out)
     }
 
-    private fun untar(f: File, c: Context, lang: String) {
-        val vd = voiceDir(c, lang)
+    private fun untar(f: File, c: Context, vd: File) {
         TarArchiveInputStream(BZip2CompressorInputStream(BufferedInputStream(f.inputStream()))).use { t ->
             while (true) {
                 val e = t.nextEntry ?: break
