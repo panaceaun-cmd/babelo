@@ -208,15 +208,62 @@ class ScreenTranslatorService : Service() {
         val back = chip("◀") { stopSelf(); Launcher.show(applicationContext) }
         val live = chip("Перевести экран") { setLive(!live) }
         val rec = chip("Распознать/копировать") { recognize() }
+        val menu = chip("Меню") { toggleMenu() }
         val close = chip("✕") { stopSelf() }
         btnLive = live; btnRec = rec
-        for ((i, v) in listOf(back, live, rec, close).withIndex()) { if (i > 0) b.addView(gap()); b.addView(v) }
+        for ((i, v) in listOf(back, live, rec, menu, close).withIndex()) { if (i > 0) b.addView(gap()); b.addView(v) }
         val lp = WindowManager.LayoutParams(-2, -2, overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT)
         lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
         val id = resources.getIdentifier("status_bar_height", "dimen", "android")
         lp.y = if (id > 0) resources.getDimensionPixelSize(id) else dp(24)
         try { wm.addView(b, lp); bar = b; barLp = lp } catch (e: Exception) { toast("Разрешите показ поверх других окон"); stopSelf() }
+    }
+
+    // ---- "Меню": all functions of the program under the buttons ----
+    private var menuView: View? = null
+    private fun closeMenu() { try { menuView?.let { wm.removeView(it) } } catch (_: Exception) {}; menuView = null }
+
+    private fun toggleMenu() {
+        if (menuView != null) { closeMenu(); return }
+        val p = getSharedPreferences("cfg", MODE_PRIVATE)
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        items.add(Pair("⚙ Настройки (языки текста, офлайн-режим, журнал)") { closeMenu(); stopSelf()
+            startActivity(Intent(this, StActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
+        items.add(Pair("🌐 Язык перевода: ${LANGS.firstOrNull { it.code == dst }?.name ?: dst} ▸") { closeMenu(); languageList() })
+        items.add(Pair((if (p.getBoolean("st_offline_first", true)) "✓ " else "✗ ") + "Сначала встроенный офлайн-переводчик") {
+            p.edit().putBoolean("st_offline_first", !p.getBoolean("st_offline_first", true)).apply(); synchronized(cache) { cache.clear() }; closeMenu(); toggleMenu() })
+        items.add(Pair("📋 Копировать журнал") { closeMenu(); copy(StLog.text(this)) })
+        items.add(Pair("◀ Меню 4 программ") { closeMenu(); stopSelf(); Launcher.show(applicationContext) })
+        items.add(Pair("⟳ Обновить программу") { closeMenu(); stopSelf()
+            startActivity(Intent(this, com.babelo.app.MainActivity::class.java).putExtra("do_update", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
+        items.add(Pair("✖ Полное закрытие программы") { closeMenu(); com.babelo.app.FullClose.run(this); stopSelf() })
+        items.add(Pair("✕ Выключить ScreenTranslator") { closeMenu(); stopSelf() })
+        showPanel(items)
+    }
+
+    private fun languageList() {
+        val items = LANGS.map { l -> Pair(l.name + if (l.code == dst) "  ✓" else "") {
+            dst = l.code; getSharedPreferences("cfg", MODE_PRIVATE).edit().putString("st_dst", l.code).apply()
+            synchronized(cache) { cache.clear() }
+            runCatching { prepareOffline(listOf(getSharedPreferences("cfg", MODE_PRIVATE).getString("st_l1", "en") ?: "en")) }
+            closeMenu(); toast("Перевод на: ${l.name}") } }
+        showPanel(items)
+    }
+
+    private fun showPanel(items: List<Pair<String, () -> Unit>>) {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), dp(6), dp(6), dp(6)) }
+        for ((t, f) in items) col.addView(TextView(this).apply {
+            text = t; textSize = 15f; setTextColor(Color.WHITE); setPadding(dp(14), dp(11), dp(14), dp(11)); setOnClickListener { f() } },
+            LinearLayout.LayoutParams(-1, -2))
+        val sv = android.widget.ScrollView(this).apply {
+            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(Color.argb(240, 0, 0, 0)); setStroke(dp(1), Color.rgb(70, 110, 190)) }
+            addView(col) }
+        val lp = WindowManager.LayoutParams((resources.displayMetrics.widthPixels * 0.86).toInt(), minOf((resources.displayMetrics.heightPixels * 0.7).toInt(), dp(48) * items.size + dp(20)),
+            overlayType(), WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT)
+        lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        lp.y = (barLp?.y ?: 0) + dp(44)
+        try { closeMenu(); wm.addView(sv, lp); menuView = sv } catch (e: Exception) { toast("Ошибка меню: ${e.message}") }
     }
 
     // ---- "Распознать/копировать" (F9): recognize the text, tap a line to copy it, translate on demand ----
@@ -435,6 +482,7 @@ class ScreenTranslatorService : Service() {
 
     override fun onDestroy() {
         active = false; alive = false; live = false
+        closeMenu()
         removeResults()
         try { bar?.let { wm.removeView(it) } } catch (_: Exception) {}
         try { display?.release() } catch (_: Exception) {}
