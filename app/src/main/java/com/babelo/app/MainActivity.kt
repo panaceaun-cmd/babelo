@@ -310,8 +310,8 @@ class MainActivity : Activity() {
             text = t; Pill.style(this, style); textSize = 13f; minHeight = dp(46); setOnClickListener { a() }
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), 0, dp(3), 0) }
         }
-        row.addView(half("⟳ Обновить (сборка ${Updater.current(this)})", 1) { Updater.run(this) { t -> upd.text = t } })
-        row.addView(half("⏻ Полное закрытие", 4) { FullClose.run(this); finishAndRemoveTask() })
+        row.addView(half("⟳ Обновить (${Updater.current(this)})", 1) { Updater.run(this) { t -> upd.text = t } })
+        row.addView(half("✖ Полное закрытие", 4) { FullClose.run(this); finishAndRemoveTask() })
         root.addView(row); root.addView(upd)
     }
 

@@ -88,7 +88,7 @@ class StActivity : ComponentActivity() {
         root.addView(btn("▶ Запустить ScreenTranslator", 1) { save(); start() })
         root.addView(btn("◀ Назад в меню 4 программ", 5) { finish(); Launcher.show(applicationContext) })
         if (ScreenTranslatorService.active)
-            root.addView(btn("⏻ Выключить ScreenTranslator", 4) {
+            root.addView(btn("✖ Выключить ScreenTranslator", 4) {
                 startService(Intent(this, ScreenTranslatorService::class.java).setAction("STOP")); Toast.makeText(this, "Выключено", Toast.LENGTH_SHORT).show() })
         root.addView(label("Журнал (что делал ScreenTranslator в последний раз)", true))
         val logTv = TextView(this).apply { text = StLog.text(this@StActivity).ifEmpty { "пока пусто" }; textSize = 11f; setTextColor(Color.rgb(190, 205, 240)); setTextIsSelectable(true) }
