@@ -77,6 +77,13 @@ class StActivity : ComponentActivity() {
         if (ScreenTranslatorService.active)
             root.addView(btn("⏻ Выключить ScreenTranslator", 4) {
                 startService(Intent(this, ScreenTranslatorService::class.java).setAction("STOP")); Toast.makeText(this, "Выключено", Toast.LENGTH_SHORT).show() })
+        root.addView(label("Журнал (что делал ScreenTranslator в последний раз)", true))
+        val logTv = TextView(this).apply { text = StLog.text(this@StActivity).ifEmpty { "пока пусто" }; textSize = 11f; setTextColor(Color.rgb(190, 205, 240)); setTextIsSelectable(true) }
+        root.addView(logTv)
+        root.addView(btn("📋 Скопировать журнал", 0) {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("log", StLog.text(this)))
+            Toast.makeText(this, "Журнал скопирован — пришлите его мне", Toast.LENGTH_SHORT).show() })
         setContentView(ScrollView(this).apply { isFillViewport = true; setBackgroundColor(Color.rgb(12, 20, 44)); addView(root) })
     }
 

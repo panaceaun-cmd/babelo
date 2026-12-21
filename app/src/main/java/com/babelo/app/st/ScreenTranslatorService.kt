@@ -94,7 +94,21 @@ class ScreenTranslatorService : Service() {
     private fun overlayType() = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            runCatching { StLog.add(applicationContext, "СБОЙ в ${t.name}: ${e}\n" + e.stackTrace.take(4).joinToString(" | ")) }
+            prev?.uncaughtException(t, e)
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        return try { start(intent) } catch (e: Throwable) {
+            StLog.add(applicationContext, "ОШИБКА запуска: $e"); toast("ScreenTranslator: $e"); stopSelf(); START_NOT_STICKY }
+    }
+
+    private fun start(intent: Intent?): Int {
         if (intent?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
         if (alive) return START_NOT_STICKY
         startFg()
@@ -103,12 +117,14 @@ class ScreenTranslatorService : Service() {
         else @Suppress("DEPRECATION") intent?.getParcelableExtra("data")
         if (data == null) { stopSelf(); return START_NOT_STICKY }
         alive = true; active = true
+        StLog.add(this, "Запуск: экран ${resources.displayMetrics.widthPixels}x${resources.displayMetrics.heightPixels}")
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val p = getSharedPreferences("cfg", MODE_PRIVATE)
         val srcCodes = listOf(p.getString("st_l1", "en"), p.getString("st_l2", "es"), p.getString("st_l3", ""))
             .filterNotNull().filter { c -> c.isNotEmpty() && LANGS.any { it.code == c } }.distinct()
         val sources = srcCodes.mapNotNull { c -> LANGS.firstOrNull { it.code == c } }.ifEmpty { listOf(LANGS.first { it.code == "en" }) }
         dst = p.getString("st_dst", "") .let { if (it.isNullOrEmpty()) com.babelo.app.sv.uiCode(this) else it }
+        StLog.add(this, "Языки текста: ${sources.joinToString { it.code }} → перевод на $dst")
         val wantLive = p.getBoolean("st_live", false)
         val (w, h) = realSize(this); sw = w; sh = h
         thread = HandlerThread("stsvc").also { it.start() }
@@ -132,10 +148,11 @@ class ScreenTranslatorService : Service() {
             if (!api.init(filesDir.absolutePath, tags.joinToString("+"))) { toast("Не удалось запустить распознавание текста"); main.post { stopSelf() }; return@post }
             api.pageSegMode = TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT
             tess = api
+            StLog.add(this, "Распознавание готово (${tags.joinToString("+")})")
             prepareOffline(sources.map { it.code })
             if (wantLive) main.post { setLive(true) }
         }
-        main.post { addBar() }
+        main.post { try { addBar(); StLog.add(this, "Панель показана") } catch (e: Throwable) { StLog.add(this, "ОШИБКА панели: $e"); toast("ScreenTranslator: $e") } }
         return START_NOT_STICKY
     }
 
@@ -242,7 +259,8 @@ class ScreenTranslatorService : Service() {
     private fun scan(): List<OcrItem> {
         val bmp = frame
         val api = tess
-        if (bmp == null || api == null) return emptyList()
+        if (bmp == null || api == null) { StLog.add(this, "Кадра экрана нет (frame=${bmp != null}, ocr=${api != null})"); return emptyList() }
+        val t0 = System.currentTimeMillis()
         val items = ArrayList<OcrItem>()
         try {
             api.setImage(bmp)
@@ -263,7 +281,8 @@ class ScreenTranslatorService : Service() {
                 } while (it.next(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE))
                 it.delete()
             }
-        } catch (e: Exception) { toast("Ошибка: ${e.message}") }
+        } catch (e: Throwable) { StLog.add(this, "ОШИБКА распознавания: $e"); toast("Ошибка: ${e.message}") }
+        StLog.add(this, "Кадр ${bmp.width}x${bmp.height}: найдено строк ${items.size} за ${System.currentTimeMillis() - t0} мс")
         if (items.isEmpty()) return items
         val futures = items.map { item -> pool.submit<String?> { translateLine(item.text) } }
         val out = ArrayList<OcrItem>()
@@ -271,6 +290,7 @@ class ScreenTranslatorService : Service() {
             val tr = try { f.get(25, TimeUnit.SECONDS) } catch (e: Exception) { null }
             if (tr != null && !tr.equals(items[i].text, ignoreCase = true)) { items[i].tr = tr; out.add(items[i]) }
         }
+        StLog.add(this, "Переведено строк: ${out.size} из ${items.size}" + (out.firstOrNull()?.let { " (пример: «${it.text.take(30)}» → «${it.tr?.take(30)}»)" } ?: ""))
         return out
     }
 
@@ -303,6 +323,7 @@ class ScreenTranslatorService : Service() {
             val detected = if (arr.length() > 2) arr.optString(2, "") else ""
             same = detected == dst || detected.startsWith(dst + "-")
         } catch (e: Exception) {
+            StLog.add(this, "Google недоступен (${e.javaClass.simpleName}) — встроенный переводчик")
             res = offline(text)                                     // no internet: the built-in translator
         }
         val out = if (same || res.isNullOrBlank()) null else res
