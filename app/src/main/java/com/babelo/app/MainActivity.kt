@@ -156,10 +156,15 @@ class MainActivity : Activity() {
         th = Theme.colors(this)
         window.statusBarColor = th.bg; window.navigationBarColor = th.bg
         info = null; voiceSp = null; statusTv = null; barPb = null; btnN = 0
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(44), dp(14), dp(28)) }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(26), dp(14), dp(16))
+            setOnApplyWindowInsetsListener { v, ins ->                                 // ровно под строкой состояния — баннер поднят выше
+                v.setPadding(dp(14), ins.systemWindowInsetTop + dp(2), dp(14), maxOf(dp(12), ins.systemWindowInsetBottom)); ins }
+        }
         header(root)
         when (page) { "vt" -> buildVt(root); "settings" -> buildSettings(root); else -> buildHome(root) }
-        setContentView(ScrollView(this).apply { setBackgroundColor(th.bg); addView(root, ViewGroup.LayoutParams(-1, -2)) })
+        setContentView(ScrollView(this).apply { setBackgroundColor(th.bg); isFillViewport = true; addView(root, ViewGroup.LayoutParams(-1, -2)) })
+        root.requestApplyInsets()
         if (page == "vt") fillVoices()
         showDl()
     }
@@ -217,8 +222,34 @@ class MainActivity : Activity() {
         while (++flowIdx < 3) if (!granted(flowIdx)) { openPerm(flowIdx); return }
         flowIdx = -1
         Toast.makeText(this, "Все три разрешения выданы ✓", Toast.LENGTH_LONG).show()
-        if (page == "home") render()
+        if (page == "home" || page == "settings") render()
     }
+
+    /** Раздел «Разрешения (один раз)». На главной виден, пока выданы не все разрешения; когда всё выдано — живёт в настройках. */
+    private fun permsCard(root: LinearLayout) {
+        val c = card(root, "Разрешения (один раз)")
+        val names = listOf("1. Поверх других окон", "2. Специальные возможности (жест)", "3. Доступ к уведомлениям (плеер)")
+        for (i in 0..2) {
+            val ok = granted(i)
+            c.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; layoutParams = lp(8)
+                addView(TextView(this@MainActivity).apply {
+                    text = (if (ok) "✓ " else "✗ ") + names[i]; textSize = 14.5f
+                    setTextColor(if (ok) Color.parseColor("#3fcf6a") else th.warn)
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(Button(this@MainActivity).apply {
+                    text = if (ok) "Изменить" else "Выдать"; Pill.style(this, if (ok) 5 else 2); minHeight = dp(40); textSize = 13f
+                    setOnClickListener { openPerm(i) }
+                })
+            })
+        }
+        c.addView(btn("Выдать все по порядку", 1) { flowIdx = -1; flowNext() })
+        c.addView(btn("4. Разрешить захват звука", 0) { askConsent() })
+        c.addView(txt("Аудио и уведомления система спросит при первом запуске. Захват звука — один раз после запуска.", 12.5f, th.dim))
+
+    }
+
+    private fun allPerms() = (0..2).all { granted(it) }
 
     private fun buildHome(root: LinearLayout) {
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = lp(8) }
@@ -244,36 +275,25 @@ class MainActivity : Activity() {
         root.addView(grid)
 
         val mc = card(root, "Режим перевода (для всех направлений)")
-        val modeHome = spinnerOf(listOf("Онлайн — ничего скачивать не нужно (по умолчанию)", "Офлайн — работает без интернета (общая база моделей и голосов)"),
-            if (Cfg.offline(this)) 1 else 0)
-        mc.addView(modeHome)
-        mc.addView(txt("Один выбор действует и для Video Translation, и для Subtitle Voice. Офлайн: модели и голоса скачиваются один раз и используются обеими программами.", 12.5f, th.dim, false, 6))
-        modeHome.onPick { i -> if ((i == 1) != Cfg.offline(this)) switchMode(i == 1, modeHome) }
+        modeButtons(mc)
+        mc.addView(txt("Один выбор действует и для Video Translation, и для Subtitle Voice. Офлайн: модели и голоса скачиваются один раз и используются обеими программами.", 12f, th.dim, false, 4))
 
-        val c = card(root, "Разрешения (один раз)")
-        val names = listOf("1. Поверх других окон", "2. Специальные возможности (жест)", "3. Доступ к уведомлениям (плеер)")
-        for (i in 0..2) {
-            val ok = granted(i)
-            c.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; layoutParams = lp(8)
-                addView(TextView(this@MainActivity).apply {
-                    text = (if (ok) "✓ " else "✗ ") + names[i]; textSize = 14.5f
-                    setTextColor(if (ok) Color.parseColor("#3fcf6a") else th.warn)
-                }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(Button(this@MainActivity).apply {
-                    text = if (ok) "Изменить" else "Выдать"; Pill.style(this, if (ok) 5 else 2); minHeight = dp(40); textSize = 13f
-                    setOnClickListener { openPerm(i) }
-                })
-            })
+        addUpdateClose(root)
+        if (!allPerms()) permsCard(root)
+
+    }
+
+    /** «Обновить» и «Полное закрытие» — компактной строкой сразу под выбором режима, чтобы всё меню помещалось на экран. */
+    private fun addUpdateClose(root: LinearLayout) {
+        val upd = txt("", 12.5f, th.warn, false, 2)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = lp(8) }
+        fun half(t: String, style: Int, a: () -> Unit) = Button(this).apply {
+            text = t; Pill.style(this, style); textSize = 13f; minHeight = dp(46); setOnClickListener { a() }
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), 0, dp(3), 0) }
         }
-        c.addView(btn("Выдать все по порядку", 1) { flowIdx = -1; flowNext() })
-        c.addView(btn("4. Разрешить захват звука", 0) { askConsent() })
-        c.addView(txt("Аудио и уведомления система спросит при первом запуске. Захват звука — один раз после запуска.", 12.5f, th.dim))
-
-        val upd = txt("", 13f, th.warn)
-        root.addView(btn("Обновить приложение (сборка ${Updater.current(this)})", 1) { Updater.run(this) { t -> upd.text = t } })
-        root.addView(upd)
-        root.addView(btn("Полное закрытие программы", Pill.NAVY) { FullClose.run(this); finishAndRemoveTask() })
+        row.addView(half("⟳ Обновить (сборка ${Updater.current(this)})", 1) { Updater.run(this) { t -> upd.text = t } })
+        row.addView(half("⏻ Полное закрытие", 4) { FullClose.run(this); finishAndRemoveTask() })
+        root.addView(row); root.addView(upd)
     }
 
     // ---------- Video Translation: языки, голос, модель (скачиваются сразу после выбора) ----------
@@ -293,11 +313,9 @@ class MainActivity : Activity() {
         val names = langs.keys.toList()
         val targets = names.drop(1)
         val mc = card(root, "Режим перевода")
-        val modes = listOf("Онлайн — ничего скачивать не нужно (по умолчанию)", "Офлайн — работает без интернета (нужны модели)")
-        val modeSp2 = spinnerOf(modes, if (Cfg.offline(this)) 1 else 0); mc.addView(modeSp2)
+        modeButtons(mc)
         mc.addView(txt(if (Cfg.offline(this)) "Офлайн: распознавание, перевод и голос работают на телефоне."
             else "Онлайн: распознавание и перевод через интернет (Google), голос — системный. Для «Авто» точнее выбрать язык оригинала вручную.", 12.5f, th.dim, false, 6))
-        modeSp2.onPick { i -> if ((i == 1) != Cfg.offline(this)) switchMode(i == 1, modeSp2) }
 
         val l = card(root, "Video Translation — перевод видео")
         l.addView(txt("Язык оригинала", 13f, th.dim, false, 10))
@@ -433,7 +451,32 @@ class MainActivity : Activity() {
     }
 
     /** Переключение «Онлайн / Офлайн». Офлайн: предлагаем скачать рекомендованную модель и всё нужное. */
-    private fun switchMode(off: Boolean, sp: Spinner) {
+    /** Две кнопки с картинками «Онлайн» и «Офлайн»: выбранная подсвечена яркой рамкой и свечением. */
+    private fun modeButtons(parent: LinearLayout) {
+        val off = Cfg.offline(this)
+        fun cell(res: Int, title: String, sub: String, active: Boolean, a: () -> Unit) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(3), dp(3), dp(3), dp(5))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat(); setColor(th.field)
+                setStroke(if (active) dp(3) else dp(1), if (active) Color.parseColor("#3fcf6a") else th.dim)
+            }
+            alpha = if (active) 1f else 0.62f
+            if (active) { elevation = dp(8).toFloat(); outlineAmbientShadowColor = Color.parseColor("#3fcf6a"); outlineSpotShadowColor = Color.parseColor("#3fcf6a") }
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(6), dp(4), dp(4)) }
+            addView(ImageView(this@MainActivity).apply { setImageResource(res); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER })
+            addView(TextView(this@MainActivity).apply {
+                text = (if (active) "● " else "") + title; textSize = 14f; gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(if (active) Color.parseColor("#3fcf6a") else th.fg); setPadding(0, dp(3), 0, 0)
+            })
+            addView(TextView(this@MainActivity).apply { text = sub; textSize = 11f; gravity = Gravity.CENTER; setTextColor(th.dim) })
+            setOnClickListener { a() }
+        }
+        parent.addView(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL
+            addView(cell(R.drawable.btn_online, "Онлайн", "ничего скачивать не нужно", !off) { if (Cfg.offline(this@MainActivity)) switchMode(false, null) })
+            addView(cell(R.drawable.btn_offline, "Офлайн", "работает без интернета", off) { if (!Cfg.offline(this@MainActivity)) switchMode(true, null) }) })
+    }
+
+    private fun switchMode(off: Boolean, sp: Spinner?) {
         if (!off) { p.edit().putBoolean("offline", false).apply(); dlText = "Онлайн-режим: скачивать ничего не нужно."; render(); return }
         val rec = Hardware.check(this)
         val size = if (ModelStore.whisperReady(this)) Cfg.whisper(this) else rec.whisper
@@ -450,12 +493,13 @@ class MainActivity : Activity() {
                 ModelStore.voicesFor(t).firstOrNull()?.let { v -> if (!p.contains("voice_$t")) e.putString("voice_$t", v.id) }
                 e.apply(); render(); autoDownload(whisper = true)
             }
-            .setNegativeButton("Остаться онлайн") { _, _ -> sp.setSelection(0) }
+            .setNegativeButton("Остаться онлайн") { _, _ -> sp?.setSelection(0); render() }
             .setCancelable(false).show()
     }
 
     // ---------- ⚙ Настройки ----------
     private fun buildSettings(root: LinearLayout) {
+        permsCard(root)
         val a = card(root, "Оформление")
         val keys = Theme.keys
         val ts = spinnerOf(keys.map { Theme.name(it) }, keys.indexOf(p.getString("theme", "ocean")))
@@ -504,7 +548,7 @@ class MainActivity : Activity() {
 
         val d = card(root, "Диагностика")
         info = txt("", 12.5f, th.dim, false, 6); d.addView(info); refreshInfo()
-        root.addView(btn("Полное закрытие программы", Pill.NAVY) { FullClose.run(this); finishAndRemoveTask() })
+        root.addView(btn("Полное закрытие программы", 4) { FullClose.run(this); finishAndRemoveTask() })
     }
 
     override fun onDestroy() { probe?.shutdown(); super.onDestroy() }
@@ -518,7 +562,7 @@ class MainActivity : Activity() {
         if (!::p.isInitialized) return
         wantPage?.let { wantPage = null; page = it; render(); return }
         if (flowIdx >= 0) flowNext()
-        else if (!firstResume && page == "home") render()          // обновить галочки разрешений после возврата из настроек
+        else if (!firstResume && (page == "home" || page == "settings")) render()          // обновить галочки разрешений после возврата из настроек
         firstResume = false
         refreshInfo()
         if (intent.getBooleanExtra("do_update", false)) {                  // кнопка «Обновить программу» из меню 4 программ
