@@ -6,6 +6,7 @@ import android.app.Application
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        if (android.app.Application.getProcessName() != packageName) return        // :asr process (Talking translator recognizer): nothing to do
         Cfg.p(this).let { p ->
             if (!p.getBoolean("mig8", false)) {
                 val e = p.edit(); p.all.keys.filter { it.startsWith("voice_") }.forEach { e.remove(it) }

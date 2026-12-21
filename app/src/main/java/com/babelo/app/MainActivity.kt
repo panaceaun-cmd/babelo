@@ -235,7 +235,7 @@ class MainActivity : Activity() {
         }
         val soon = { Toast.makeText(this, "Это направление появится в следующих версиях", Toast.LENGTH_SHORT).show() }
         grid.addView(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL
-            addView(cell(R.drawable.card_tt, "Talking translator", true, soon))
+            addView(cell(R.drawable.card_tt, "Talking translator", false) { startActivity(Intent(this@MainActivity, com.babelo.app.tt.TtActivity::class.java)) })
             addView(cell(R.drawable.card_vt, "Video Translation", false) { go("vt") }) })
         grid.addView(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL
             addView(cell(R.drawable.card_sv, "Subtitle Voice", false) { startActivity(Intent(this@MainActivity, com.babelo.app.sv.SvActivity::class.java)) })

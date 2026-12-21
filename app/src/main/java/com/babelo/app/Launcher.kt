@@ -53,7 +53,7 @@ object Launcher {
             if (!TranslateService.running && Cfg.mode(ctx) == "continuous") AutoLink.prefetch(ctx) { MainActivity.openVt(ctx) } else MainActivity.openVt(ctx) }
         val vtName = if (running) "Video Translation · идёт" else "Video Translation"
         panel.addView(LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL
-            addView(cell(R.drawable.card_tt, "Talking translator", true, soon))
+            addView(cell(R.drawable.card_tt, "Talking translator", false) { hide(ctx); ctx.startActivity(Intent(ctx, com.babelo.app.tt.TtActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
             addView(cell(R.drawable.card_vt, vtName, false, vtAction)) })
         panel.addView(LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL
             addView(cell(R.drawable.card_sv, "Subtitle Voice", false) {
