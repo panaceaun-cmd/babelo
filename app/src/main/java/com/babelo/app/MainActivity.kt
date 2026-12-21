@@ -222,24 +222,26 @@ class MainActivity : Activity() {
 
     private fun buildHome(root: LinearLayout) {
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = lp(8) }
+        val nm = AppNames.of(com.babelo.app.sv.uiCode(this))
+        val nm = AppNames.of(com.babelo.app.sv.uiCode(this))          // названия — на языке меню пользователя
         fun cell(res: Int, name: String, soon: Boolean, a: () -> Unit) = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; background = rounded(th.panel, 14, th.accent)
             setPadding(dp(4), dp(4), dp(4), dp(6))
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) }
             addView(ImageView(this@MainActivity).apply { setImageResource(res); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER })
             addView(TextView(this@MainActivity).apply {
-                text = if (soon) "$name · СКОРО" else name; textSize = 12.5f; gravity = Gravity.CENTER
+                text = if (soon) "$name · ${nm[4]}" else name; textSize = 12.5f; gravity = Gravity.CENTER
                 setTextColor(if (soon) th.dim else th.fg); typeface = Typeface.DEFAULT_BOLD; setPadding(0, dp(4), 0, 0)
             })
             setOnClickListener { a() }
         }
         val soon = { Toast.makeText(this, "Это направление появится в следующих версиях", Toast.LENGTH_SHORT).show() }
         grid.addView(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL
-            addView(cell(R.drawable.card_tt, "Talking translator", false) { startActivity(Intent(this@MainActivity, com.babelo.app.tt.TtActivity::class.java)) })
-            addView(cell(R.drawable.card_vt, "Video Translation", false) { go("vt") }) })
+            addView(cell(R.drawable.card_tt, nm[0], false) { startActivity(Intent(this@MainActivity, com.babelo.app.tt.TtActivity::class.java)) })
+            addView(cell(R.drawable.card_vt, nm[1], false) { go("vt") }) })
         grid.addView(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL
-            addView(cell(R.drawable.card_sv, "Subtitle Voice", false) { startActivity(Intent(this@MainActivity, com.babelo.app.sv.SvActivity::class.java)) })
-            addView(cell(R.drawable.card_st, "ScreenTranslator", true, soon)) })
+            addView(cell(R.drawable.card_sv, nm[2], false) { startActivity(Intent(this@MainActivity, com.babelo.app.sv.SvActivity::class.java)) })
+            addView(cell(R.drawable.card_st, nm[3], true, soon)) })
         root.addView(grid)
 
         val mc = card(root, "Режим перевода (для всех направлений)")
