@@ -1,5 +1,6 @@
 package com.babelo.app.sv
 
+import com.babelo.app.Pill
 import com.babelo.app.R
 
 import android.Manifest
@@ -142,6 +143,9 @@ class SvActivity : ComponentActivity() {
         cornerRadius = dp(r).toFloat(); setStroke(dp(2), mix(color, 0, 0.35f))
     }
 
+    /** цвет кнопки -> номер «таблетки» (стиль как у Video Translation) */
+    private fun pillIdx(c: Int) = when (c) { cGreen -> 1; cOrange -> 2; cPurple -> 3; cRed -> 4; cNavy -> 5; else -> 0 }
+
     private val pages = mutableListOf<LinearLayout>()
     private val tabViews = mutableListOf<TextView>()
     private fun selectTab(i: Int) {
@@ -149,12 +153,8 @@ class SvActivity : ComponentActivity() {
         pages.forEachIndexed { k, p -> p.visibility = if (k == i) View.VISIBLE else View.GONE }
         tabViews.forEachIndexed { k, t ->
             val on = k == i
-            t.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                if (on) intArrayOf(mix(pSel, 255, 0.18f), pSel) else intArrayOf(mix(pTab, 255, 0.35f), pTab)).apply {
-                cornerRadii = floatArrayOf(dp(16).toFloat(), dp(16).toFloat(), dp(16).toFloat(), dp(16).toFloat(), 0f, 0f, 0f, 0f)
-                setStroke(dp(2), if (on) pSel else pLine)
-            }
-            t.setTextColor(if (on) pSelFg else pTabFg)
+            t.background = Pill.drawable(resources.displayMetrics.density, if (on) 1 else 5)      // закладки-«таблетки» как у Video Translation
+            t.setTextColor(Color.WHITE)
         }
     }
 
@@ -191,7 +191,7 @@ class SvActivity : ComponentActivity() {
             this.text = text; isAllCaps = false; setTextColor(Color.WHITE); textSize = 18f
             setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)); minHeight = dp(62); minimumHeight = dp(62)
             setShadowLayer(dp(2).toFloat(), 0f, dp(1).toFloat(), Color.argb(200, 0, 0, 0))
-            background = RippleDrawable(ColorStateList.valueOf(Color.argb(90, 255, 255, 255)), glossy(color), null)
+            background = Pill.drawable(resources.displayMetrics.density, pillIdx(color))
             stateListAnimator = null
             setOnClickListener { onClick() }
         }
@@ -297,7 +297,7 @@ class SvActivity : ComponentActivity() {
         banner.addView(TextView(this).apply { text = getString(R.string.howto); textSize = 14f; setTextColor(pHeadFg); setPadding(0, dp(8), 0, 0) })
         root.addView(banner, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(-dp(14), 0, -dp(14), 0) })
         root.addView(Button(this).apply {                                  // back to the menu of the 4 directions
-            text = "◀ Назад в меню Super Translation"; isAllCaps = false
+            text = "◀ Назад в меню Super Translation"; isAllCaps = false; Pill.style(this, Pill.NAVY)
             setOnClickListener { com.babelo.app.Launcher.show(applicationContext); finish() }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
@@ -456,7 +456,7 @@ class SvActivity : ComponentActivity() {
     private fun smallButton(text: String, color: Int, onClick: () -> Unit) = Button(this).apply {
         this.text = text; isAllCaps = false; setTextColor(Color.WHITE); textSize = 14f
         setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD))
-        background = RippleDrawable(ColorStateList.valueOf(Color.argb(90, 255, 255, 255)), glossy(color, 14), null)
+        background = Pill.drawable(resources.displayMetrics.density, pillIdx(color))
         stateListAnimator = null; setOnClickListener { onClick() }
     }
 

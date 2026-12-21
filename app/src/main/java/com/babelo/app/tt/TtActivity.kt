@@ -1,5 +1,6 @@
 package com.babelo.app.tt
 
+import com.babelo.app.Pill
 import android.Manifest
 import android.app.Activity
 import android.animation.Animator
@@ -151,6 +152,8 @@ class TtActivity : Activity() {
     private lateinit var ttsInfo: TextView
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    /** цвет кнопки -> «таблетка» как у Video Translation: зелёная — главная, оранжевая — пауза, красная — удалить, тёмно-синяя — прочее */
+    private fun pillOf(c: Int) = when (c) { TEAL -> 1; DARK -> 2; Color.parseColor("#C62828") -> 4; TtTheme.neutral -> 5; else -> 0 }
     private fun src() = langs[spSrc.selectedItemPosition]
     private fun dst() = langs[spDst.selectedItemPosition]
 
@@ -818,7 +821,7 @@ class TtActivity : Activity() {
         fun selected() = wmodels.filterIndexed { i, _ -> boxes[i].isChecked }
         fun btn(t: String, bg: Int, onClick: () -> Unit) = Button(this).apply {
             text = t; setTextColor(Color.WHITE); textSize = 13f; isAllCaps = false
-            background = TtTheme.pill(bg, ::dp, 22)
+            Pill.style(this, pillOf(bg)); textSize = 13f
             layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(3), dp(10), dp(3), 0) }
             setOnClickListener { onClick() }
         }
@@ -1025,7 +1028,7 @@ class TtActivity : Activity() {
         lecSpeedTv?.text = "Скорость озвучки перевода: ×" + String.format("%.1f", lecSpeed) + "  (при отставании ускоряется само)"
         fun lbtn(t: String, bg: Int, onClick: () -> Unit) = Button(this).apply {
             text = t; setTextColor(Color.WHITE); textSize = 14f; isAllCaps = false
-            background = TtTheme.pill(bg, ::dp, 24)
+            Pill.style(this, pillOf(bg)); textSize = 14f
             layoutParams = LinearLayout.LayoutParams(0, dp(50), 1f).apply { setMargins(dp(3), dp(6), dp(3), 0) }
             setOnClickListener { onClick() }
         }
@@ -2451,12 +2454,13 @@ class XD(private val ctx: Activity) {
         body?.let { root.addView(it, bodyLp) }
         if (pos != null || neg != null) {
             val row = LinearLayout(ctx).apply { gravity = Gravity.END; setPadding(dp(8), dp(4), dp(12), dp(10)) }
-            fun btn(t: String, onClick: () -> Unit) = TextView(ctx).apply {
-                text = t; textSize = 15f; setTextColor(TtTheme.light.let { if (TtTheme.dark) it else TtTheme.deep }); typeface = android.graphics.Typeface.DEFAULT_BOLD
-                setPadding(dp(16), dp(10), dp(16), dp(10)); setOnClickListener { onClick() }
+            fun btn(t: String, idx: Int, onClick: () -> Unit) = Button(ctx).apply {
+                text = t; Pill.style(this, idx); minHeight = dp(42); textSize = 14f
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) }
+                setOnClickListener { onClick() }
             }
-            neg?.let { n -> row.addView(btn(n.first) { n.second?.invoke(d, -2); d.dismiss() }) }
-            pos?.let { p -> row.addView(btn(p.first) { p.second?.invoke(d, -1); d.dismiss() }) }
+            neg?.let { n -> row.addView(btn(n.first, 5) { n.second?.invoke(d, -2); d.dismiss() }) }
+            pos?.let { p -> row.addView(btn(p.first, 1) { p.second?.invoke(d, -1); d.dismiss() }) }
             root.addView(row)
         }
         d.setContentView(root)

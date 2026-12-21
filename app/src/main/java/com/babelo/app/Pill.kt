@@ -28,6 +28,15 @@ object Pill {
         }
     }
 
+    /** Фон-«таблетка» (с нажатием) для любых видов: кнопки, закладки. */
+    fun drawable(d: Float, idx: Int): StateListDrawable {
+        val c = palette[idx % palette.size]
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), shape(c, d, true))
+            addState(intArrayOf(), shape(c, d, false))
+        }
+    }
+
     fun style(b: Button, idx: Int) {
         val d = b.resources.displayMetrics.density
         val c = palette[idx % palette.size]
