@@ -222,7 +222,6 @@ class MainActivity : Activity() {
 
     private fun buildHome(root: LinearLayout) {
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = lp(8) }
-        val nm = AppNames.of(com.babelo.app.sv.uiCode(this))
         val nm = AppNames.of(com.babelo.app.sv.uiCode(this))          // названия — на языке меню пользователя
         fun cell(res: Int, name: String, soon: Boolean, a: () -> Unit) = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; background = rounded(th.panel, 14, th.accent)
