@@ -62,7 +62,7 @@ object Launcher {
         panel.addView(cell(R.drawable.card_vt, vtName, false, vtAction))
         panel.addView(cell(R.drawable.card_sv, nm[2], false) {
             hide(ctx); ctx.startActivity(Intent(ctx, com.babelo.app.sv.SvActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
-        panel.addView(cell(R.drawable.card_st, nm[3], true, soon))
+        panel.addView(cell(R.drawable.card_st, nm[3], false) { hide(ctx); ctx.startActivity(Intent(ctx, com.babelo.app.st.StActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
         panel.addView(TextView(ctx).apply {
             text = "⚙ Все настройки"; textSize = 14f; gravity = Gravity.CENTER; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
             setPadding(0, dp(10), 0, dp(4))
