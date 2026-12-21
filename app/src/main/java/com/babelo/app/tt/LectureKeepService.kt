@@ -25,7 +25,7 @@ class LectureKeepService : Service() {
             nm.createNotificationChannel(NotificationChannel(channelId, "Непрерывный перевод", NotificationManager.IMPORTANCE_LOW))
         }
         val pi = PendingIntent.getActivity(this, 0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent(this, TtActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channelId) else Notification.Builder(this)
         val n = b.setContentTitle("Непрерывный перевод")
