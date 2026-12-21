@@ -89,7 +89,9 @@ object TextFix {
 }
 
 /** Диктофон: речь → текст со знаками препинания. Пауза — ждёт следующую фразу; «Пауза» — текст остаётся, запись можно продолжить; «Стоп» — сохраняется. */
-class Dictaphone(private val act: Activity, private val langs: List<Pair<String, String>>, private val host: DictHost, private val dstDef: Int, private val srcDef: Int) {
+class Dictaphone(private val act: Activity, private val langs: List<Pair<String, String>>, private val host: DictHost, private val dstDef: Int, private val srcDef: Int,
+                 private val preset: String? = null, private val title: String = "🎙 Диктофон", private val onSave: ((String) -> Unit)? = null,
+                 private val extra: Pair<String, () -> Unit>? = null) {
     private val d = act.resources.displayMetrics.density
     private fun dp(v: Int) = (v * d).toInt()
     private val prefs = act.getSharedPreferences("tt", Context.MODE_PRIVATE)
@@ -133,7 +135,7 @@ class Dictaphone(private val act: Activity, private val langs: List<Pair<String,
             orientation = LinearLayout.VERTICAL; background = TtTheme.screen(); fitsSystemWindows = true; setPadding(dp(12), dp(8), dp(12), dp(8))
         }
         val head = row()
-        head.addView(lbl("🎙 Диктофон", 20f).apply { typeface = android.graphics.Typeface.DEFAULT_BOLD; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
+        head.addView(lbl(title, 20f).apply { typeface = android.graphics.Typeface.DEFAULT_BOLD; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
         head.addView(pill("✕ Закрыть", Pill.NAVY) { dlg.dismiss() })
         root.addView(head)
         val l1 = row(); l1.addView(lbl("Язык диктовки: ")); spSrc = spinner(srcDef); l1.addView(spSrc, LinearLayout.LayoutParams(0, -2, 1f)); root.addView(l1)
@@ -153,11 +155,13 @@ class Dictaphone(private val act: Activity, private val langs: List<Pair<String,
             background = android.graphics.drawable.GradientDrawable().apply { setColor(TtTheme.card); cornerRadius = dp(14).toFloat(); setStroke(dp(2), TtTheme.deep) }
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
+        if (preset != null) txt.setText(preset)
         root.addView(txt, LinearLayout.LayoutParams(-1, 0, 1.3f).apply { topMargin = dp(6) })
         val a1 = row()
         a1.addView(pill("⧉ Копировать", 1) { copy(txt.text.toString()) }); a1.addView(pill("➕ Дописать", 0) { more() })
         a1.addView(pill("🔊 Озвучить", 3) { val t = txt.text.toString().trim(); if (t.isNotEmpty()) host.speak(t, spSrc.selectedItemPosition) })
         a1.addView(pill("💾 .txt", 5) { saveFile() })
+        extra?.let { ex -> a1.addView(pill(ex.first, 0) { ex.second() }) }
         root.addView(HorizontalScrollView(act).apply { addView(a1); isHorizontalScrollBarEnabled = false })
         val a2 = row()
         a2.addView(lbl("Отправить: ", 13f, TtTheme.sub))
@@ -300,6 +304,7 @@ class Dictaphone(private val act: Activity, private val langs: List<Pair<String,
 
     private fun saveItem() {
         val t = txt.text.toString().trim(); if (t.isEmpty()) return
+        if (onSave != null) { onSave.invoke(t); return }                // режим «текст лекции»
         val h = load()
         val ex = h.indexOfFirst { it.optString("id") == savedId }
         if (savedId != null && ex >= 0) h[ex].put("text", t).put("lang", langs[spSrc.selectedItemPosition].first)

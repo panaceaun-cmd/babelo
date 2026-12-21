@@ -959,18 +959,21 @@ class TtActivity : Activity() {
     }
 
     private fun lecShow() {
-        val sb = StringBuilder()
+        val orig = StringBuilder(); val trs = StringBuilder()
         synchronized(lecLock) {
             val total = lecSegs.size
-            val from = if (lecReplay) maxOf(0, lecCursor - 2) else maxOf(0, total - 80)
+            val from = if (lecReplay) maxOf(0, lecCursor - 2) else 0
             val to = if (lecReplay) minOf(total, lecCursor + 6) else total
-            for (i in from until to) {
-                sb.append(i + 1).append(". ").append(lecSegs[i].text).append("\n")
-                val tr = lecTr[lecDst.tag]?.getOrNull(i) ?: ""
-                if (tr.isNotEmpty()) sb.append("   → ").append(tr).append("\n")
-                sb.append("\n")
+            val tr = lecTr[lecDst.tag]
+            for (i in from until to) {                                  // сплошной текст, без нумерации фраз
+                if (orig.isNotEmpty()) orig.append(' ')
+                orig.append(lecSegs[i].text)
+                val x = tr?.getOrNull(i) ?: ""
+                if (x.isNotEmpty()) { if (trs.isNotEmpty()) trs.append(' '); trs.append(x) }
             }
         }
+        val sb = StringBuilder(orig)
+        if (trs.isNotEmpty()) sb.append("\n\n— перевод —\n").append(trs)
         runOnUiThread {
             lecTextTv?.text = sb.toString()
             if (!lecReplay) lecScroll?.post { lecScroll?.fullScroll(View.FOCUS_DOWN) }
@@ -1069,7 +1072,8 @@ class TtActivity : Activity() {
             addView(lbtn("⏸ Пауза", DARK) { lecPause() })
         }
         val row2 = LinearLayout(this).apply {
-            addView(lbtn("💾 Сохранить", TtTheme.neutral) { lecSaveDialog() })
+            addView(lbtn("💾 Сохранить", TtTheme.neutral) { lecSaveText() })
+            addView(lbtn("📝 Текст", TtTheme.neutral) { lecOpenText() })
             addView(lbtn("📚 Лекции", TtTheme.neutral) { lecLibrary() })
             addView(lbtn("🆕 Новая", TtTheme.neutral) { lecNew() })
         }
@@ -1486,7 +1490,8 @@ class TtActivity : Activity() {
         return Pair(done, cur.toString().trim())
     }
 
-    private fun lecEmit(text: String, start: Long, end: Long, srcL: Lang) {
+    private fun lecEmit(raw: String, start: Long, end: Long, srcL: Lang) {
+        val text = try { TextFix.fix(raw, srcL.tag.substringBefore('-'), prefs.getBoolean("dict_online", true)) } catch (e: Throwable) { raw }   // знаки препинания и ошибки
         val dstL = lecDst
         val idx = synchronized(lecLock) { lecSegs.add(LSeg(start, end, text, srcL.tag)); lecSegs.size - 1 }
         lecShow()
@@ -1631,9 +1636,10 @@ class TtActivity : Activity() {
     }
 
     private fun lecOpen(dir: File) {
-        val items = (langs.map { "Слушать на языке: " + it.name } + "🗑 Удалить эту лекцию").toTypedArray()
+        val items = (listOf("📝 Текст лекции (править, перевести, отправить)") + langs.map { "Слушать на языке: " + it.name } + "🗑 Удалить эту лекцию").toTypedArray()
         XD(this).setTitle("Лекция").setItems(items) { _, i ->
-            if (i < langs.size) lecReplayStart(dir, langs[i])
+            if (i == 0) { if (lecLoad(dir)) lecOpenText() else note("Не удалось открыть лекцию.") }
+            else if (i <= langs.size) lecReplayStart(dir, langs[i - 1])
             else XD(this).setTitle("Удалить лекцию?").setMessage("Аудио и тексты этой лекции будут удалены из приложения. Сохранённые в папку копии не затрагиваются.")
                 .setPositiveButton("Удалить") { _, _ ->
                     if (lecDir == dir) { lecStopAll(); lecDir = null; synchronized(lecLock) { lecSegs.clear(); lecTr.clear() }; lecShow() }
@@ -1692,6 +1698,51 @@ class TtActivity : Activity() {
         lecSaveJson()
         lecSay("Лекция прослушана до конца. Нажмите 💾, чтобы сохранить текст и аудио перевода в папку.")
         lecUpdateUi()
+    }
+
+    // ---------- текст лекции: сплошной текст с правкой, переводом, озвучкой и отправкой ----------
+    private fun lecJoined(): String = synchronized(lecLock) { lecSegs.joinToString(" ") { it.text } }
+
+    private fun lecTextNow(): String {
+        val dir = lecDir
+        val f = if (dir != null) File(dir, "text.txt") else null
+        val j = if (dir != null) File(dir, "lecture.json") else null
+        return if (f != null && j != null && f.exists() && f.lastModified() >= j.lastModified()) f.readText() else lecJoined()
+    }
+
+    /** «Сохранить»: лекция остаётся в «📚 Лекции», затем открывается её текст. */
+    private fun lecSaveText() {
+        if (lecDir == null || lecSegs.isEmpty()) { note("Пока нечего сохранять: начните лекцию."); return }
+        lecPause()
+        lecSaveJson()
+        try { File(lecDir!!, "text.txt").writeText(lecTextNow()) } catch (e: Throwable) { }
+        note("Лекция сохранена в «📚 Лекции».")
+        lecOpenText()
+    }
+
+    private fun lecOpenText() {
+        val dir = lecDir
+        if (dir == null || lecSegs.isEmpty()) { note("Пока нет текста лекции."); return }
+        lecSaveJson()
+        val ls = langs.map { Pair(it.name, it.tag) }
+        val host = object : DictHost {
+            override fun check(langIdx: Int): String? {
+                val size = whisperSize(); val l = langs[langIdx]
+                if (!engineAvailable(size) || !whisperReady()) return "Для дозаписи голосом нужна офлайн-модель распознавания: ⚙ → «Модель офлайн-распознавания»."
+                if (isParakeet(size) && l.tag.substringBefore('-') !in parakeetLangs) return "Модель Parakeet не знает язык «${l.name}». Выберите модель Whisper."
+                return null
+            }
+            override fun asr(samples: FloatArray, langIdx: Int) = asrBlocking(samples, langs[langIdx])
+            override fun translate(text: String, from: Int, to: Int) = translateBlocking(text, langs[from], langs[to])
+            override fun speak(text: String, langIdx: Int) { this@TtActivity.speak(text, langs[langIdx]) }
+            override fun stopSpeak() { try { neural?.stop() } catch (e: Throwable) { } }
+            override fun foreground(on: Boolean) { }
+            override fun micGranted() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            override fun askMic() { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 6) }
+        }
+        Dictaphone(this, ls, host, langs.indexOf(lecDst), langs.indexOf(lecSrc), lecTextNow(), "📝 Текст лекции",
+            onSave = { s -> try { File(dir, "text.txt").writeText(s) } catch (e: Throwable) { } },
+            extra = Pair("📁 В папку (с аудио)") { lecSaveDialog() }).show()
     }
 
     // ---------- сохранение в выбранную папку ----------
