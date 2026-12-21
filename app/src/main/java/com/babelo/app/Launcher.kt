@@ -71,6 +71,8 @@ object Launcher {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(4), dp(6), dp(4), 0) }
             setOnClickListener { f() }
         }
+        panel.addView(wide("⟳ Обновить программу", Color.rgb(25, 110, 70)) { hide(ctx)
+            ctx.startActivity(Intent(ctx, MainActivity::class.java).putExtra("do_update", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
         panel.addView(wide("Перезапустить программу", Color.rgb(140, 100, 20)) { hide(ctx); restart(ctx) })
         panel.addView(wide("Полное закрытие программы", Color.rgb(140, 35, 35)) { hide(ctx); FullClose.run(ctx) })
         val lp = WindowManager.LayoutParams(dp(320), WindowManager.LayoutParams.WRAP_CONTENT,
