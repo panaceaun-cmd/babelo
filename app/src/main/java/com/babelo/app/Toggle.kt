@@ -34,6 +34,9 @@ object Toggle {
         if (TranslateService.running) {                                    // a direction is working: its own menu
             Launcher.hide(ctx)
             MenuOverlay.hide(ctx); MainActivity.openVt(ctx)
+        } else if (com.babelo.app.tt.TtActivity.working()) {                 // Talking translator (лекция) works: its own window
+            Launcher.hide(ctx); MenuOverlay.hide(ctx)
+            ctx.startActivity(Intent(ctx, com.babelo.app.tt.TtActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         } else if (com.babelo.app.sv.SubtitleService.active || com.babelo.app.sv.OverlayOcrService.active) {   // Subtitle Voice works: its own menu
             Launcher.hide(ctx); MenuOverlay.hide(ctx)
             ctx.startActivity(Intent(ctx, com.babelo.app.sv.SvActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

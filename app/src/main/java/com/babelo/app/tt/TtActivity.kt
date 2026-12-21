@@ -193,7 +193,14 @@ class TtActivity : Activity() {
         }
     }
 
+    companion object {
+        @Volatile var inst: TtActivity? = null
+        /** «Лекция» идёт — направление работает (значок/жест открывает именно его окно). */
+        fun working() = inst?.let { it.lecLive && !it.lecPaused } == true
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        inst = this
         TtTheme.load(prefs)
         setTheme(if (TtTheme.dark) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar)
         super.onCreate(savedInstanceState)
@@ -238,11 +245,17 @@ class TtActivity : Activity() {
 
         // нижняя половина
         val tools = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(Button(this@TtActivity).apply {                       // назад в меню выбора 4 программ
+                text = "◀ Назад"; Pill.style(this, Pill.NAVY); minHeight = dp(38); minimumHeight = dp(38); textSize = 13f
+                setPadding(dp(14), 0, dp(14), 0)
+                setOnClickListener { com.babelo.app.Launcher.show(applicationContext); finish() }
+            })
             addView(icon("★", TEAL) { fav() }); addView(spacer())
             addView(icon("🔊", TEAL) { speak(botText, src()) })
             addView(icon("⧉", TEAL) { copy(botText) })
             addView(icon("🎓", TEAL) { showLecture() })
-            addView(icon("⋮", TtTheme.sub) { }.also { v -> v.setOnClickListener { menu(v) } })
+            addView(icon("⚙", TtTheme.sub) { showSettings() })
         }
         botTv = TextView(this).apply {
             textSize = 20f; setTextColor(TtTheme.text); gravity = Gravity.CENTER; text = "Нажмите микрофон"
@@ -2269,27 +2282,16 @@ class TtActivity : Activity() {
     }
 
     // ---------------------------------------------------------------- меню, настройки, история
-    private fun menu(anchor: View) {
-        val items = arrayOf("🎓 Непрерывный перевод (лекция)", "⚙ Настройки и обновления", "Озвучка (голоса)", "История",
-            "Избранное", "Офлайн: состояние и скачивание", "Мастер настройки")
-        XD(this).setTitle("Меню").setItems(items) { _, i ->
-            when (i) {
-                0 -> showLecture()
-                1 -> showSettings()
-                2 -> showVoiceDialog()
-                3 -> showHist(false)
-                4 -> showHist(true)
-                5 -> showOffline()
-                6 -> { wizardSeen.clear(); runSetup() }
-            }
-        }.show()
-    }
+    private fun menu(@Suppress("UNUSED_PARAMETER") anchor: View) = showSettings()
 
     private fun showSettings() {
         val auto = prefs.getBoolean("auto", true)
         val tt = if (prefs.getString("tts", "neural") == "neural") "нейросетевой" else "системный"
         val items = arrayOf(
-            "Обновить приложение (версия ${com.babelo.app.Updater.current(this)})",
+            "🎓 Непрерывный перевод (лекция)",
+            "★ Избранное",
+            "🕘 История",
+            "🎨 Оформление (стиль, тёмный режим)",
             "Озвучка: $tt, голоса",
             "Офлайн: состояние и скачивание",
             "Всегда офлайн (без интернета): " + if (prefs.getBoolean("offline_only", false)) "ВКЛ" else "ВЫКЛ",
@@ -2297,23 +2299,26 @@ class TtActivity : Activity() {
             "Автообновление при запуске: " + if (auto) "ВКЛ" else "ВЫКЛ",
             "Распознавание речи онлайн: " + if (prefs.getBoolean("sys", false)) "СИСТЕМНОЕ ОКНО (переключить на встроенное)" else "ВСТРОЕННОЕ (переключить на системное окно)",
             "Мастер настройки (Google, голоса)",
-            "🎨 Оформление (стиль, тёмный режим)",
+            "Обновить приложение (версия ${com.babelo.app.Updater.current(this)})",
             "♻ Сбросить настройки по умолчанию")
-        XD(this).setTitle("Настройки").setItems(items) { _, i ->
+        XD(this).setTitle("Настройки").pills().setItems(items) { _, i ->
             when (i) {
-                0 -> checkUpdate(false)
-                1 -> showVoiceDialog()
-                2 -> showOffline()
-                3 -> { val v = !prefs.getBoolean("offline_only", false); prefs.edit().putBoolean("offline_only", v).apply()
+                0 -> showLecture()
+                1 -> showHist(true)
+                2 -> showHist(false)
+                3 -> showAppearance()
+                4 -> showVoiceDialog()
+                5 -> showOffline()
+                6 -> { val v = !prefs.getBoolean("offline_only", false); prefs.edit().putBoolean("offline_only", v).apply()
                        Toast.makeText(this, if (v) "Всегда офлайн: включено" else "Офлайн только без сети", Toast.LENGTH_SHORT).show() }
-                4 -> showWhisperSize()
-                5 -> { prefs.edit().putBoolean("auto", !auto).apply()
+                7 -> showWhisperSize()
+                8 -> { prefs.edit().putBoolean("auto", !auto).apply()
                        Toast.makeText(this, if (!auto) "Автообновление включено" else "Автообновление выключено", Toast.LENGTH_SHORT).show() }
-                6 -> { val v = !prefs.getBoolean("sys", false); prefs.edit().putBoolean("sys", v).apply(); failCount = 0
-                       Toast.makeText(this, if (v) "Системное окно голосового ввода" else "Встроенное распознавание", Toast.LENGTH_SHORT).show() }
-                7 -> { wizardSeen.clear(); runSetup() }
-                8 -> showAppearance()
-                9 -> resetSettings()
+                9 -> { val v = !prefs.getBoolean("sys", false); prefs.edit().putBoolean("sys", v).apply(); failCount = 0
+                       Toast.makeText(this, if (v) "Системное окно голосового ввода" else "Встроенное распознавание", Toast.LENGTH_LONG).show() }
+                10 -> { wizardSeen.clear(); runSetup() }
+                11 -> checkUpdate(false)
+                12 -> resetSettings()
             }
         }.show()
     }
@@ -2324,7 +2329,7 @@ class TtActivity : Activity() {
         val items = arrayOf("Стиль цвета: " + TtTheme.styles[TtTheme.style].name,
             "Тёмный режим: " + if (TtTheme.dark) "ВКЛ" else "ВЫКЛ",
             "Сбросить оформление по умолчанию")
-        XD(this).setTitle("Оформление").setItems(items) { _, i ->
+        XD(this).setTitle("Оформление").pills().setItems(items) { _, i ->
             when (i) {
                 0 -> XD(this).setTitle("Стиль цвета").setSingleChoiceItems(names, TtTheme.style) { d, w ->
                         TtTheme.save(prefs, w, TtTheme.dark); d.dismiss(); recreate() }.show()
@@ -2389,6 +2394,7 @@ class TtActivity : Activity() {
     override fun onBackPressed() { if (inLecture) lecExit() else super.onBackPressed() }
 
     override fun onDestroy() {
+        if (inst === this) inst = null
         try { lecStopAll() } catch (e: Throwable) { }
         try { unregisterReceiver(installReceiver) } catch (e: Exception) { }
         try { neural?.release() } catch (e: Throwable) { }
@@ -2410,6 +2416,8 @@ class XD(private val ctx: Activity) {
     private var neg: Pair<String, ((DialogInterface, Int) -> Unit)?>? = null
     private var body: View? = null
     private var onDismiss: (() -> Unit)? = null
+    private var pillMode = false
+    fun pills() = apply { pillMode = true }
 
     fun setTitle(t: CharSequence) = apply { title = t.toString() }
     fun setMessage(m: CharSequence) = apply { message = m }
@@ -2455,7 +2463,17 @@ class XD(private val ctx: Activity) {
                 addView(TextView(ctx).apply { text = m; textSize = 15f; setTextColor(TtTheme.text); setPadding(dp(20), dp(8), dp(20), dp(12)) })
             }, bodyLp)
         }
-        if (its != null) {
+        if (its != null && pillMode) {                                    // кнопки-«таблетки» как в Video Translation
+            val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(4), dp(14), dp(10)) }
+            its.forEachIndexed { i, label ->
+                col.addView(Button(ctx).apply {
+                    text = label; Pill.style(this, if (label.startsWith("♻")) 4 else i % 5)
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(5), 0, dp(5)) }
+                    setOnClickListener { itemClick?.invoke(d, i); d.dismiss() }
+                })
+            }
+            root.addView(ScrollView(ctx).apply { addView(col) }, bodyLp)
+        } else if (its != null) {
             val lv = ListView(ctx)
             lv.adapter = object : ArrayAdapter<String>(ctx, if (single) android.R.layout.simple_list_item_single_choice else android.R.layout.simple_list_item_1, its) {
                 override fun getView(position: Int, cv: View?, parent: ViewGroup): View =
