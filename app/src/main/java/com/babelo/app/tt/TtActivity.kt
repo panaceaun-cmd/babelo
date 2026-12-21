@@ -53,6 +53,7 @@ import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.text.InputType
 import android.widget.*
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
@@ -138,6 +139,7 @@ class TtActivity : Activity() {
 
     private var topText = ""
     private var botText = ""
+    private var lastSide = 0                                    // 0 — оригинал внизу, 1 — оригинал наверху
     private var listeningSide = -1
     private var pendingSide = -1
     private var rec: SpeechRecognizer? = null
@@ -230,11 +232,13 @@ class TtActivity : Activity() {
         topTv = TextView(this).apply {
             textSize = 22f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; text = "Собеседник…"
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            setOnClickListener { editText(false) }                       // нажмите на текст — исправить вручную
         }
         val topRow = LinearLayout(this).apply {
             gravity = Gravity.END
             addView(icon("🔊", Color.WHITE) { speak(topText, dst()) })
             addView(icon("⧉", Color.WHITE) { copy(topText) })
+            addView(icon("✎", Color.WHITE) { editText(false) })
         }
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
@@ -254,6 +258,7 @@ class TtActivity : Activity() {
             addView(icon("★", TEAL) { fav() }); addView(spacer())
             addView(icon("🔊", TEAL) { speak(botText, src()) })
             addView(icon("⧉", TEAL) { copy(botText) })
+            addView(icon("✎", TEAL) { editText(true) })
             addView(icon("🎓", TEAL) { showLecture() })
             addView(icon("⚙", TtTheme.sub) { showSettings() })
         }
@@ -261,6 +266,7 @@ class TtActivity : Activity() {
             textSize = 20f; setTextColor(TtTheme.text); gravity = Gravity.CENTER; text = "Нажмите микрофон"
             setPadding(dp(16), 0, dp(16), 0)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            setOnClickListener { editText(true) }
         }
         ttsInfo = TextView(this).apply {
             textSize = 12f; setTextColor(TtTheme.sub); gravity = Gravity.CENTER; text = ""
@@ -299,6 +305,7 @@ class TtActivity : Activity() {
         topText = prefs.getString("last_top", "") ?: ""
         if (botText.isNotEmpty()) botTv.text = botText
         if (topText.isNotEmpty()) topTv.text = topText
+        lastSide = prefs.getInt("last_side", 0)
         root.post { runSetup(); autoMaintenance() }
         if (asrOk || parakeetOk) {
             try { bindService(Intent(this, AsrService::class.java), asrConn, Context.BIND_AUTO_CREATE) } catch (e: Throwable) { }
@@ -1836,6 +1843,7 @@ class TtActivity : Activity() {
 
     private fun show(side: Int, text: String, res: String, a: Lang, b: Lang) {
         if (side == 0) { botText = text; topText = res } else { topText = text; botText = res }
+        lastSide = side; prefs.edit().putInt("last_side", side).apply()
         botTv.text = botText; topTv.text = topText
         prefs.edit().putString("last_bot", botText).putString("last_top", topText).apply()
         val h = loadHist()
@@ -2383,6 +2391,50 @@ class TtActivity : Activity() {
     private fun clearAll() {
         topText = ""; botText = ""; topTv.text = "Собеседник…"; botTv.text = "Нажмите микрофон"
         prefs.edit().remove("last_bot").remove("last_top").apply()
+    }
+
+    /** Ручное исправление текста: оригинала или перевода. Можно сразу перевести исправленное заново на другую сторону. */
+    private fun editText(bottom: Boolean) {
+        val cur = if (bottom) botText else topText
+        if (cur.isBlank()) { Toast.makeText(this, "Пока нечего исправлять", Toast.LENGTH_SHORT).show(); return }
+        val isOrig = if (bottom) lastSide == 0 else lastSide == 1
+        val et = EditText(this).apply {
+            setText(cur); setSelection(cur.length); textSize = 18f; setTextColor(TtTheme.text)
+            minLines = 3; gravity = Gravity.TOP; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        val cb = CheckBox(this).apply {
+            text = "Перевести заново на другой язык"; setTextColor(TtTheme.text); isChecked = isOrig
+        }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), dp(6)); addView(et); addView(cb)
+        }
+        XD(this).setTitle(if (isOrig) "Исправить оригинал" else "Исправить перевод").setView(col)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val nt = et.text.toString().trim(); if (nt.isEmpty()) return@setPositiveButton
+                if (bottom) { botText = nt; botTv.text = nt } else { topText = nt; topTv.text = nt }
+                saveEdited()
+                if (cb.isChecked) {
+                    val (from, to) = if (bottom) src() to dst() else dst() to src()
+                    val oppTv = if (bottom) topTv else botTv
+                    oppTv.text = "Перевожу…"
+                    thread {
+                        val r = try { translateBlocking(nt, from, to) } catch (e: Exception) { null }
+                        runOnUiThread {
+                            if (r.isNullOrBlank()) { Toast.makeText(this, "Не удалось перевести заново (нет сети или модели)", Toast.LENGTH_LONG).show(); oppTv.text = if (bottom) topText else botText }
+                            else { if (bottom) { topText = r; topTv.text = r } else { botText = r; botTv.text = r }; saveEdited(); speak(r, to) }
+                        }
+                    }
+                }
+            }.setNegativeButton("Отмена", null).show()
+    }
+
+    /** Исправленные тексты запоминаются: последний показ и последняя запись истории. */
+    private fun saveEdited() {
+        prefs.edit().putString("last_bot", botText).putString("last_top", topText).apply()
+        val h = loadHist(); if (h.isEmpty()) return
+        val o = h[0]
+        if (lastSide == 0) { o.put("text", botText); o.put("tr", topText) } else { o.put("text", topText); o.put("tr", botText) }
+        saveHist(h)
     }
 
     private fun copy(s: String) {
