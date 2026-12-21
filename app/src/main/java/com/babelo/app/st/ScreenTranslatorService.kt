@@ -247,7 +247,7 @@ class ScreenTranslatorService : Service() {
             dst = l.code; getSharedPreferences("cfg", MODE_PRIVATE).edit().putString("st_dst", l.code).apply()
             synchronized(cache) { cache.clear() }
             runCatching { prepareOffline(listOf(getSharedPreferences("cfg", MODE_PRIVATE).getString("st_l1", "en") ?: "en")) }
-            closeMenu(); toast("Перевод на: ${l.name}") } }
+            closeMenu(); toast("Перевод на: ${l.name}"); Unit } }
         showPanel(items)
     }
 
