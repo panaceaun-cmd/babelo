@@ -111,6 +111,7 @@ class ScreenTranslatorService : Service() {
 
     private fun start(intent: Intent?): Int {
         if (intent?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == "WAKE") { if (alive) wake(); return START_NOT_STICKY }
         if (alive) return START_NOT_STICKY
         startFg()
         val code = intent?.getIntExtra("code", 0) ?: 0
@@ -202,14 +203,28 @@ class ScreenTranslatorService : Service() {
         v.background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(if (on) GREEN else BLACK) }
     }
 
+    /** Прячет панель и перевод, но держит захват экрана: следующий запуск ScreenTranslator идёт без вопроса системы. */
+    private fun sleep() {
+        if (live) setLive(false)
+        closeMenu()
+        removeResults()
+        try { bar?.let { wm.removeView(it) } } catch (_: Exception) {}
+        bar = null
+        StLog.add(this, "Панель спрятана, захват экрана сохранён")
+    }
+
+    private fun wake() {
+        if (bar == null) { addBar(); StLog.add(this, "Панель показана снова без запроса разрешения") }
+    }
+
     private fun addBar() {
         val b = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         fun gap() = View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(6), 1) }
-        val back = chip("◀") { stopSelf(); Launcher.show(applicationContext) }
+        val back = chip("◀") { sleep(); Launcher.show(applicationContext) }
         val live = chip("Перевести экран") { setLive(!live) }
         val rec = chip("Распознать/копировать") { recognize() }
         val menu = chip("Меню") { toggleMenu() }
-        val close = chip("✕") { stopSelf() }
+        val close = chip("✕") { sleep() }
         btnLive = live; btnRec = rec
         for ((i, v) in listOf(back, live, rec, menu, close).withIndex()) { if (i > 0) b.addView(gap()); b.addView(v) }
         val lp = WindowManager.LayoutParams(-2, -2, overlayType(),
@@ -234,11 +249,12 @@ class ScreenTranslatorService : Service() {
         items.add(Pair((if (p.getBoolean("st_offline_first", true)) "✓ " else "✗ ") + "Сначала встроенный офлайн-переводчик") {
             p.edit().putBoolean("st_offline_first", !p.getBoolean("st_offline_first", true)).apply(); synchronized(cache) { cache.clear() }; closeMenu(); toggleMenu() })
         items.add(Pair("📋 Копировать журнал") { closeMenu(); copy(StLog.text(this)) })
-        items.add(Pair("◀ Меню 4 программ") { closeMenu(); stopSelf(); Launcher.show(applicationContext) })
+        items.add(Pair("◀ Меню 4 программ") { closeMenu(); sleep(); Launcher.show(applicationContext) })
         items.add(Pair("⟳ Обновить программу") { closeMenu(); stopSelf()
             startActivity(Intent(this, com.babelo.app.MainActivity::class.java).putExtra("do_update", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
         items.add(Pair("✖ Полное закрытие программы") { closeMenu(); com.babelo.app.FullClose.run(this); stopSelf() })
-        items.add(Pair("✕ Выключить ScreenTranslator") { closeMenu(); stopSelf() })
+        items.add(Pair("✕ Спрятать (следующий запуск без разрешения)") { closeMenu(); sleep() })
+        items.add(Pair("⏻ Выключить полностью (потом система спросит разрешение)") { closeMenu(); stopSelf() })
         showPanel(items)
     }
 

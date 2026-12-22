@@ -51,8 +51,7 @@ class StActivity : ComponentActivity() {
     private fun create() {
         if (intent.getBooleanExtra("direct", false)) {                 // click on the banner: straight to the two buttons on the screen
             setContentView(android.view.View(this))
-            if (ScreenTranslatorService.active) { Toast.makeText(this, "ScreenTranslator уже включён — кнопки вверху экрана", Toast.LENGTH_SHORT).show(); finish(); return }
-            start(); return
+            start(); return                                            // если захват уже держится — start() просто покажет панель, без вопроса системы
         }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(14)); setBackgroundColor(Color.rgb(12, 20, 44)) }
         root.addView(ImageView(this).apply { setImageResource(R.drawable.st_banner); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER },
@@ -111,6 +110,9 @@ class StActivity : ComponentActivity() {
     }
 
     private fun start() {
+        if (ScreenTranslatorService.active) {    // захват экрана уже разрешён и держится: просто показать панель, без вопросов
+            startService(Intent(this, ScreenTranslatorService::class.java).setAction("WAKE")); finish(); return
+        }
         if (!Settings.canDrawOverlays(this)) {
             Toast.makeText(this, "Разрешите показ поверх других окон для Super Translation Panacea", Toast.LENGTH_LONG).show()
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))); finish(); return
