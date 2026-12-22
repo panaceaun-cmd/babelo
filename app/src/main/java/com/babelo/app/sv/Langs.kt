@@ -105,11 +105,21 @@ fun downloadTess(ctx: Context, tessCode: String): Boolean {
     val f = File(dir, "$tessCode.traineddata")
     if (f.exists() && f.length() > 100_000) return true
     return try {
-        val c = URL("https://github.com/tesseract-ocr/tessdata_fast/raw/main/$tessCode.traineddata").openConnection() as HttpURLConnection
-        c.connectTimeout = 20000; c.readTimeout = 60000; c.instanceFollowRedirects = true
         val tmp = File(dir, "$tessCode.tmp")
-        c.inputStream.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
-        tmp.renameTo(f) && f.length() > 100_000
+        // сначала собственная копия (release models-v1), потом оригинал — работает, даже если оригинал исчезнет
+        val urls = listOf("https://github.com/panaceaun-cmd/babelo-windows/releases/download/models-v1/tesseract-ocr__tessdata_fast__$tessCode.traineddata",
+            "https://github.com/tesseract-ocr/tessdata_fast/raw/main/$tessCode.traineddata")
+        var ok = false
+        for (u in urls) {
+            try {
+                val c = URL(u).openConnection() as HttpURLConnection
+                c.connectTimeout = 20000; c.readTimeout = 60000; c.instanceFollowRedirects = true
+                if (c.responseCode != 200) { c.disconnect(); continue }
+                c.inputStream.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+                if (tmp.length() > 100_000) { ok = true; break }
+            } catch (e: Exception) { /* следующий источник */ }
+        }
+        ok && tmp.renameTo(f) && f.length() > 100_000
     } catch (e: Exception) { false }
 }
 

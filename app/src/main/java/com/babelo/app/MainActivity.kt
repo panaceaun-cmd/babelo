@@ -302,6 +302,14 @@ class MainActivity : Activity() {
 
     }
 
+    /** Лицензии, источники моделей и внешние сервисы — из файла assets/NOTICES.md. */
+    private fun showLicenses() {
+        val text = try { assets.open("NOTICES.md").bufferedReader(Charsets.UTF_8).use { it.readText() } } catch (e: Exception) { "Файл лицензий не найден: $e" }
+        val tv = TextView(this).apply { this.text = text; textSize = 13f; setTextIsSelectable(true); setPadding(dp(16), dp(10), dp(16), dp(10)) }
+        android.app.AlertDialog.Builder(this).setTitle("Лицензии и источники").setView(ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("Закрыть", null).show()
+    }
+
     /** «Обновить» и «Полное закрытие» — компактной строкой сразу под выбором режима, чтобы всё меню помещалось на экран. */
     private fun addUpdateClose(root: LinearLayout) {
         val upd = txt("", 12.5f, th.warn, false, 2)
@@ -312,6 +320,7 @@ class MainActivity : Activity() {
         }
         row.addView(half("⟳ Обновить (${Updater.current(this)})", 1) { Updater.run(this) { t -> upd.text = t } })
         row.addView(half("✖ Полное закрытие", 4) { FullClose.run(this); finishAndRemoveTask() })
+        row.addView(half("📜", 0) { showLicenses() })
         root.addView(row); root.addView(upd)
     }
 
@@ -565,6 +574,7 @@ class MainActivity : Activity() {
 
         val d = card(root, "Диагностика")
         info = txt("", 12.5f, th.dim, false, 6); d.addView(info); refreshInfo()
+        root.addView(btn("📜 Лицензии и источники", 0) { showLicenses() })
         root.addView(btn("Полное закрытие программы", 4) { FullClose.run(this); finishAndRemoveTask() })
     }
 
