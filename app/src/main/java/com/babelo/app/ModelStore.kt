@@ -56,12 +56,19 @@ object ModelStore {
                 con.connectTimeout = 15000; con.readTimeout = 30000; con.setRequestProperty("User-Agent", "SuperTranslation")
                 return con.inputStream.bufferedReader().use { it.readText() }
             }
-            val rid = org.json.JSONObject(json("https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/tags/tts-models")).getLong("id")
             val names = ArrayList<String>()
-            for (page in 1..12) {
-                val a = org.json.JSONArray(json("https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/$rid/assets?per_page=100&page=$page"))
-                if (a.length() == 0) break
-                for (i in 0 until a.length()) { val n = a.getJSONObject(i).getString("name"); if (n.startsWith("vits-piper-") && n.endsWith(".tar.bz2")) names += n.removeSuffix(".tar.bz2") }
+            // сначала список голосов из собственной копии, потом из оригинального релиза sherpa-onnx
+            for ((repo, tag, prefix) in listOf(Triple("panaceaun-cmd/babelo-windows", "models-v1", "k2-fsa__sherpa-onnx__tts-models__"),
+                                               Triple("k2-fsa/sherpa-onnx", "tts-models", ""))) {
+                try {
+                    val rid = org.json.JSONObject(json("https://api.github.com/repos/$repo/releases/tags/$tag")).getLong("id")
+                    for (page in 1..20) {
+                        val a = org.json.JSONArray(json("https://api.github.com/repos/$repo/releases/$rid/assets?per_page=100&page=$page"))
+                        if (a.length() == 0) break
+                        for (i in 0 until a.length()) { val n = a.getJSONObject(i).getString("name"); if (n.startsWith(prefix + "vits-piper-") && n.endsWith(".tar.bz2")) names += n.removePrefix(prefix).removeSuffix(".tar.bz2") }
+                    }
+                } catch (e: Exception) { /* следующий источник */ }
+                if (names.isNotEmpty()) break
             }
             if (names.isNotEmpty()) { f.parentFile!!.mkdirs(); f.writeText(names.joinToString("\n")); parseCatalog(names) }
         }
@@ -94,13 +101,13 @@ object ModelStore {
         if ("whisper" in miss) {
             val size = Cfg.whisper(c); val files = whisperFiles(size)
             files.forEachIndexed { i, f ->
-                get("https://huggingface.co/csukuangfj/sherpa-onnx-whisper-$size/resolve/main/$f",
+                getMirrored("csukuangfj__sherpa-onnx-whisper-${size}__$f", "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-$size/resolve/main/$f",
                     File(root(c), "whisper/$f")) { p -> onProgress((i * 100 + p) * 80 / (files.size * 100), "Whisper $size: $f") }
             }
         }
         if ("voice_$lang" in miss) {
             val v = voice(c, lang); val tmp = File(c.cacheDir, "voice.tar.bz2")
-            get(T + v.archive + ".tar.bz2", tmp) { p -> onProgress(base + p * span / 100, "Голос: ${v.label}") }
+            getMirrored("k2-fsa__sherpa-onnx__tts-models__" + v.archive + ".tar.bz2", T + v.archive + ".tar.bz2", tmp) { p -> onProgress(base + p * span / 100, "Голос: ${v.label}") }
             untar(tmp, c, voiceDir(c, lang)); tmp.delete()
         }
         onProgress(100, "Готово")
@@ -117,12 +124,22 @@ object ModelStore {
     }
     fun whisperPath(c: Context) = File(root(c), "whisper")
 
+    private const val OWN = "https://github.com/panaceaun-cmd/babelo-windows/releases/download/models-v1/"
+
+    /** Сначала собственная копия модели (release models-v1), потом оригинал: работает, даже если оригинал исчезнет. */
+    private fun getMirrored(own: String, original: String, out: File, p: (Int) -> Unit) {
+        if (out.exists() && out.length() > 0) { p(100); return }
+        try { get(OWN + own, out, p); return } catch (e: Exception) { File(out.path + ".part").delete() }
+        get(original, out, p)
+    }
+
     private fun get(url: String, out: File, p: (Int) -> Unit) {
         if (out.exists() && out.length() > 0) { p(100); return }
         out.parentFile!!.mkdirs()
         val part = File(out.path + ".part")
         val con = URL(url).openConnection() as HttpURLConnection
-        con.connectTimeout = 20000; con.readTimeout = 60000
+        con.connectTimeout = 20000; con.readTimeout = 60000; con.instanceFollowRedirects = true
+        if (con.responseCode != 200) throw IOException("HTTP ${con.responseCode}")
         val total = con.contentLengthLong; var got = 0L
         con.inputStream.use { i -> part.outputStream().use { o ->
             val b = ByteArray(1 shl 16); var n: Int
