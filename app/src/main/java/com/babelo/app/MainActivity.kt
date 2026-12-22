@@ -320,7 +320,6 @@ class MainActivity : Activity() {
         }
         row.addView(half("⟳ Обновить (${Updater.current(this)})", 1) { Updater.run(this) { t -> upd.text = t } })
         row.addView(half("✖ Полное закрытие", 4) { FullClose.run(this); finishAndRemoveTask() })
-        row.addView(half("📜", 0) { showLicenses() })
         root.addView(row); root.addView(upd)
     }
 
@@ -574,8 +573,8 @@ class MainActivity : Activity() {
 
         val d = card(root, "Диагностика")
         info = txt("", 12.5f, th.dim, false, 6); d.addView(info); refreshInfo()
-        root.addView(btn("📜 Лицензии и источники", 0) { showLicenses() })
         root.addView(btn("Полное закрытие программы", 4) { FullClose.run(this); finishAndRemoveTask() })
+        root.addView(btn("📜 Лицензии и источники", 0) { showLicenses() })
     }
 
     override fun onDestroy() { probe?.shutdown(); super.onDestroy() }
