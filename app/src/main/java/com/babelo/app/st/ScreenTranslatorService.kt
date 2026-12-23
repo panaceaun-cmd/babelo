@@ -77,6 +77,7 @@ class ScreenTranslatorService : Service() {
     private var stageW = 0
     private val stageLock = Any()
     @Volatile private var frameSeq = 0L
+    @Volatile private var frameErrLogged = false
     private var tess: TessBaseAPI? = null
     private var bar: LinearLayout? = null
     private var barLp: WindowManager.LayoutParams? = null
@@ -201,6 +202,7 @@ class ScreenTranslatorService : Service() {
                 frameSeq++
             }
         } catch (e: Exception) {
+            if (!frameErrLogged) { frameErrLogged = true; StLog.add(this, "ОШИБКА копирования кадра: $e") }
         } finally { img.close() }
     }
 
@@ -560,6 +562,7 @@ class ScreenTranslatorService : Service() {
         val api = tess
         if (bmp == null || api == null) { StLog.add(this, "Кадра экрана нет (frame=${bmp != null}, ocr=${api != null})"); return emptyList() }
         val t0 = System.currentTimeMillis()
+        StLog.add(this, "Кадров получено: $frameSeq, середина кадра: #" + Integer.toHexString(bmp.getPixel(bmp.width / 2, bmp.height / 2)))
         var items: List<OcrItem> = emptyList()
         var second = 0
         try {
