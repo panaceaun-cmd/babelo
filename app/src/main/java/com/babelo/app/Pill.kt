@@ -51,5 +51,6 @@ object Pill {
         b.stateListAnimator = null
         b.minHeight = (48 * d).toInt()
         b.setPadding((18 * d).toInt(), (8 * d).toInt(), (18 * d).toInt(), (8 * d).toInt())
+        Icons.attach(b)                                   // значки из набора вместо эмодзи
     }
 }
