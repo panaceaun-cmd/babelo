@@ -34,7 +34,7 @@ object Engines {
     @Synchronized fun initTts(ctx: Context) {
         if (ttsObj != null) return
         val app = ctx.applicationContext
-        piper = SherpaTts(File(ModelStore.root(app), "espeak-ng-data"), { Cfg.speedPct(app) / 100f * Cfg.speedBoost }) { l -> ModelStore.voiceDir(app, l) }
+        piper = SherpaTts(File(ModelStore.root(app), "espeak-ng-data"), { Cfg.speedPct(app) / 100f * Cfg.speedBoost }, app) { l -> ModelStore.voiceDir(app, l) }
         sys = SystemTtsEngine(app)
         ttsObj = RouterTts(app, piper!!, sys!!); tts = ttsObj!!
     }
@@ -125,8 +125,9 @@ class MlKitTranslator : Translator {
 }
 
 /** Piper voices at their NATIVE sample rate (no resampling). */
-class SherpaTts(private val espeak: File, private val speed: () -> Float, private val voiceDir: (String) -> File) : Tts {
+class SherpaTts(private val espeak: File, private val speed: () -> Float, private val ctx: Context, private val voiceDir: (String) -> File) : Tts {
     private val cache = HashMap<String, OfflineTts>()
+    private val verified = HashSet<String>()
     private fun engine(lang: String): OfflineTts {
         val d = voiceDir(lang)
         return cache.getOrPut(d.path) {
@@ -137,7 +138,12 @@ class SherpaTts(private val espeak: File, private val speed: () -> Float, privat
         }
     }
     override suspend fun synth(text: String, lang: String): Audio {
+        // Страховка от аварии голоса: перед первым использованием голоса в процессе помечаем его; если процесс упал (сбой в нативной библиотеке), при следующем запуске голос сбрасывается на голос телефона
+        val vkey = lang + "|" + voiceDir(lang).name
+        val first = verified.add(vkey)
+        if (first) Cfg.p(ctx).edit().putString("voice_trial", "$lang|${Cfg.voiceId(ctx, lang)}").commit()
         val a = engine(lang).generate(text, sid = 0, speed = speed())
+        if (first) Cfg.p(ctx).edit().remove("voice_trial").commit()
         var peak = 0f; for (x in a.samples) peak = maxOf(peak, kotlin.math.abs(x))
         val gain = if (peak > 0.001f) (0.95f / peak).coerceIn(0.5f, 8f) else 1f     // normalise loudness
         return Audio(ShortArray(a.samples.size) { (a.samples[it] * gain).coerceIn(-1f, 1f).times(32767).toInt().toShort() },
