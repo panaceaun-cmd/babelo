@@ -126,7 +126,7 @@ class TranslateService : Service() {
             if (projection == null && projectionData == null) {          // no permission yet: ask (first time only)
                 startActivity(Toggle.consentIntent(this)); quit(); return START_NOT_STICKY
             }
-            startForeground(1, notif("Super Translation Panacea готов"), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            startForeground(1, notif("Super Translation Panacea готов"), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
             if (projection == null) {
                 val data = projectionData!!; projectionData = null          // Android 14+: consent token is single-use
                 projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(projectionCode, data)
@@ -679,7 +679,9 @@ class TranslateService : Service() {
 
 /** Streams dubbing audio at its native sample rate and waits until it has really finished playing. */
 class DubPlayer(private val ctx: android.content.Context, private val forceCh: Int? = null) {
-    private fun usageNow() = if (forceCh != null) Route.usageFor(ctx, forceCh) else Route.usage(ctx)
+    private fun usageNow() = forcedUsage ?: (if (forceCh != null) Route.usageFor(ctx, forceCh) else Route.usage(ctx))
+    private val pending = ArrayList<ShortArray>()                          // звук текущей фразы: если трек «встал», проиграем его другим способом
+    companion object { @Volatile var forcedUsage: Int? = null; @Volatile var forcedNoPref = false }
     private var track: AudioTrack? = null
     private var rate = 0
     private var frames = 0L
@@ -706,8 +708,10 @@ class DubPlayer(private val ctx: android.content.Context, private val forceCh: I
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                 .setBufferSizeInBytes(rate * 2 * 8).setTransferMode(AudioTrack.MODE_STREAM).build()
             track!!.setVolume(1f)
-            runCatching { track!!.setPreferredDevice(Route.target(ctx)) }          // Bluetooth-гарнитура или наушники, если подключены
-            devCb = Route.watch(ctx) { runCatching { track?.setPreferredDevice(Route.target(ctx)) } }
+            if (!forcedNoPref) {
+                runCatching { track!!.setPreferredDevice(Route.target(ctx)) }          // Bluetooth-гарнитура или наушники, если подключены
+                devCb = Route.watch(ctx) { runCatching { track?.setPreferredDevice(Route.target(ctx)) } }
+            }
             track!!.play(); frames = 0
         }
         val g = Cfg.dubVolPct(ctx) / 100f                                  // live setting from the menus
@@ -715,21 +719,38 @@ class DubPlayer(private val ctx: android.content.Context, private val forceCh: I
         val pcm = if (g > 1.01f)                                           // above 100 %: boost with soft limiting
             ShortArray(a.pcm.size) { (kotlin.math.tanh(a.pcm[it] / 32768.0 * g) / kotlin.math.tanh(g.toDouble()) * 32767).toInt().toShort() }
         else a.pcm
-        track!!.write(pcm, 0, pcm.size); frames += pcm.size
+        pending.add(a.pcm); track!!.write(pcm, 0, pcm.size); frames += pcm.size
     }
     suspend fun finish() {
-        val t = track ?: run { first = true; return }
+        val t0 = track ?: run { first = true; return }
         val limit = System.currentTimeMillis() + frames * 1000 / rate + 2500
+        var t = t0
+        var note = ""
+        delay(700)
+        if (t.playbackHeadPosition == 0 && forcedUsage == null) {            // Android 17 / гарнитура: трек создан, но звук не идёт — пробуем другие способы вывода
+            val tries = listOf(AudioAttributes.USAGE_MEDIA to true, AudioAttributes.USAGE_GAME to true, AudioAttributes.USAGE_ALARM to true, AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE to true)
+            for ((u, np) in tries) {
+                val data = ArrayList(pending)
+                release(); forcedUsage = u; forcedNoPref = np
+                for (d in data) write(Audio(d, rate, "повтор"))
+                t = track ?: break
+                delay(700)
+                note += " [способ usage=$u: " + (if (t.playbackHeadPosition > 0) "играет" else "нет") + "]"
+                if (t.playbackHeadPosition > 0) break
+                forcedUsage = null; forcedNoPref = false
+            }
+            if (t.playbackHeadPosition == 0) { forcedUsage = null; forcedNoPref = false }
+        }
         while (t.playbackHeadPosition.toLong() < frames && System.currentTimeMillis() < limit) delay(20)
         val am = ctx.getSystemService(AudioManager::class.java)
         val route = runCatching { t.routedDevice?.type }.getOrNull()
         val sp = ctx.getSharedPreferences("b", android.content.Context.MODE_PRIVATE)
         sp.edit().putString("dub_info", (sp.getString("dub_info", "") ?: "") +
             ", вывод: ${Route.name(Route.best(ctx))} (тип ${route ?: "?"}), медиа ${am.getStreamVolume(AudioManager.STREAM_MUSIC)}/${am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}, " +
-            "проиграно ${t.playbackHeadPosition}/$frames").apply()
+            "проиграно ${t.playbackHeadPosition}/$frames$note").apply()
         delay(60); release()
     }
-    fun release() { Route.leaveComm(ctx); Route.unwatch(ctx, devCb); devCb = null; track?.let { runCatching { it.stop(); it.release() } }; track = null; first = true }
+    fun release() { pending.clear(); Route.leaveComm(ctx); Route.unwatch(ctx, devCb); devCb = null; track?.let { runCatching { it.stop(); it.release() } }; track = null; first = true }
 }
 
 /** Stereo 48 kHz -> mono 16 kHz (average channels, average every 3 frames). */
