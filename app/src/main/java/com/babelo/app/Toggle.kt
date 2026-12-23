@@ -90,7 +90,7 @@ object FullClose {
         Cfg.p(ctx).edit().putBoolean("closed", true).commit()          // gesture and the 🌐 button stay off until Super Translation Panacea is opened again
         MenuOverlay.hide(ctx); Launcher.hide(ctx)
         FloatingButton.hide(ctx)
-        SubtitleOverlay.enabled = false; SubtitleOverlay.hide(ctx)
+        SubtitleOverlay.enabled = false; SubtitleOverlay.hide(ctx); ModeButton.hide(ctx)
         if (TranslateService.running || TranslateService.armed)          // stops translation, capture permission, notification
             runCatching { ctx.startService(Intent(ctx, TranslateService::class.java).setAction(TranslateService.ACTION_QUIT)) }
         Handler(Looper.getMainLooper()).postDelayed({                    // then the whole process ends (memory freed)

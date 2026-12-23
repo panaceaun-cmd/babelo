@@ -153,6 +153,7 @@ class TranslateService : Service() {
         targetLang = Cfg.targetLang(this); sourceLang = Cfg.sourceLang(this)
         SubtitleOverlay.enabled = true
         SubtitleOverlay.show(this, "Super Translation Panacea: перевод включён", 2500)
+        ModeButton.show(this)
         // our own AudioTrack is excluded from capture (no feedback loop); gate handles the phone's own speech engine
         val cfg = AudioPlaybackCaptureConfiguration.Builder(projection!!)
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
@@ -658,7 +659,7 @@ class TranslateService : Service() {
         runCatching { recRef?.stop(); recRef?.release() }; recRef = null
         restoreVolume(); dub.release(); Engines.stopSpeaking()
         if (paused) { runCatching { MediaBridge.play(this, playerRef) }; paused = false }   // resume the video we paused
-        SubtitleOverlay.enabled = false; SubtitleOverlay.hide(this); MenuOverlay.hide(this)
+        SubtitleOverlay.enabled = false; SubtitleOverlay.hide(this); MenuOverlay.hide(this); ModeButton.hide(this)
         if (was) {
             notifyState(); updateNotif("Super Translation Panacea готов — нажмите кнопку 🌐")
             releaseJob = scope.launch { delay(180_000); if (!running) Engines.release() }   // free memory when idle
