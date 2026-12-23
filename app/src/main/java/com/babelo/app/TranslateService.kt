@@ -703,6 +703,7 @@ class DubPlayer(private val ctx: android.content.Context, private val forceCh: I
 
     private var lastText: String? = null
     private var lastLang: String? = null
+    private fun head(t: AudioTrack): Int = try { t.playbackHeadPosition } catch (e: Throwable) { Int.MAX_VALUE }   // трек уже закрыт — фраза считается проигранной (раньше это роняло озвучку и фраза говорилась дважды)
     fun write(a: Audio) {
         if (a.text != null) { lastText = a.text; lastLang = a.lang }
         if (first) {                                                      // diagnostics shown on the main screen
@@ -743,7 +744,7 @@ class DubPlayer(private val ctx: android.content.Context, private val forceCh: I
         var t = t0
         var note = ""
         delay(700)
-        if (t.playbackHeadPosition == 0 && forcedUsage == null) {            // Android 17 / гарнитура: трек создан, но звук не идёт — пробуем другие способы вывода
+        if (head(t) == 0 && forcedUsage == null) {            // Android 17 / гарнитура: трек создан, но звук не идёт — пробуем другие способы вывода
             val tries = listOf(AudioAttributes.USAGE_MEDIA to true, AudioAttributes.USAGE_GAME to true, AudioAttributes.USAGE_ALARM to true, AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE to true)
             for ((u, np) in tries) {
                 val data = ArrayList(pending)
@@ -751,11 +752,11 @@ class DubPlayer(private val ctx: android.content.Context, private val forceCh: I
                 for (d in data) write(Audio(d, rate, "повтор"))
                 t = track ?: break
                 delay(700)
-                note += " [способ usage=$u: " + (if (t.playbackHeadPosition > 0) "играет" else "нет") + "]"
-                if (t.playbackHeadPosition > 0) break
+                note += " [способ usage=$u: " + (if (head(t) > 0) "играет" else "нет") + "]"
+                if (head(t) > 0) break
                 forcedUsage = null; forcedNoPref = false
             }
-            if (t.playbackHeadPosition == 0) {
+            if (head(t) == 0) {
                 forcedUsage = null; forcedNoPref = false
                 val act = runCatching { ctx.getSystemService(AudioManager::class.java).activePlaybackConfigurations.size }.getOrDefault(-1)
                 note += " [состояние трека ${t.playState}, активных потоков $act — звук не пошёл ни одним способом; аварийно: системный голос, канал перевода → медиа]"
@@ -769,13 +770,13 @@ class DubPlayer(private val ctx: android.content.Context, private val forceCh: I
                 return
             }
         }
-        while (t.playbackHeadPosition.toLong() < frames && System.currentTimeMillis() < limit) delay(20)
+        while (head(t).toLong() < frames && System.currentTimeMillis() < limit) delay(20)
         val am = ctx.getSystemService(AudioManager::class.java)
         val route = runCatching { t.routedDevice?.type }.getOrNull()
         val sp = ctx.getSharedPreferences("b", android.content.Context.MODE_PRIVATE)
         sp.edit().putString("dub_info", (sp.getString("dub_info", "") ?: "") +
             ", вывод: ${Route.name(Route.best(ctx))} (тип ${route ?: "?"}), медиа ${am.getStreamVolume(AudioManager.STREAM_MUSIC)}/${am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}, " +
-            "проиграно ${t.playbackHeadPosition}/$frames$note").apply()
+            "проиграно ${head(t)}/$frames$note").apply()
         delay(60); release()
     }
     fun release() { pending.clear(); Route.leaveComm(ctx); Route.unwatch(ctx, devCb); devCb = null; track?.let { runCatching { it.stop(); it.release() } }; track = null; first = true }

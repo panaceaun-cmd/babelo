@@ -21,18 +21,16 @@ object Duck {
             sp.edit().putInt("muted_vol", am.getStreamVolume(AudioManager.STREAM_MUSIC)).commit()
             runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0) }
         }
-        if (ch == 1 && !sp.contains("saved_alarm")) {         // "Громкость перевода" sets the alarm-stream level
-            sp.edit().putInt("saved_alarm", am.getStreamVolume(AudioManager.STREAM_ALARM)).commit()
+        if (ch == 1) runCatching {                            // громкость перевода = громкость потока «будильник»: боковые кнопки её меняют, и программа её больше НЕ перезаписывает
             val max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-            runCatching { am.setStreamVolume(AudioManager.STREAM_ALARM, max, 0) }   // level of the translation is set by gain (dub_vol %), the side buttons change it
+            if (!sp.getBoolean("alarm_norm", false)) {         // один раз: убрать прежние «на максимум», дальше уровень принадлежит пользователю
+                am.setStreamVolume(AudioManager.STREAM_ALARM, (max * 6 / 10).coerceAtLeast(1), 0)
+                sp.edit().putBoolean("alarm_norm", true).commit()
+            } else if (am.getStreamVolume(AudioManager.STREAM_ALARM) == 0) am.setStreamVolume(AudioManager.STREAM_ALARM, (max * 4 / 10).coerceAtLeast(1), 0)
         }
         if (ch == 2 && Route.isBt(Route.best(ctx))) {         // Bluetooth: the translation is on the call channel of the headset
             if (!sp.contains("saved_call")) sp.edit().putInt("saved_call", am.getStreamVolume(AudioManager.STREAM_VOICE_CALL)).commit()
             runCatching { am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL), 0) }
-        }
-        if (ch == 1) runCatching {                            // the level may have been changed meanwhile: translation must never stay silent
-            val max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-            if (am.getStreamVolume(AudioManager.STREAM_ALARM) < max) am.setStreamVolume(AudioManager.STREAM_ALARM, max, 0)
         }
     }
 
