@@ -13,6 +13,10 @@ object Duck {
         val ch = Cfg.dubChannel(ctx)
         if (ch == 0) return                                   // media channel: same stream as the original, cannot be separated
         val am = ctx.getSystemService(AudioManager::class.java); val sp = Cfg.p(ctx)
+        if (ch == 1 && Route.isBt(Route.best(ctx))) {         // Bluetooth-гарнитура: громкость у A2DP одна на все потоки, поэтому «выключить оригинал громкостью» нельзя —
+            duckFocus(ctx, am)                                // перевод идёт в гарнитуру как обычный звук, а плееры (YouTube, TikTok) просим приглушить оригинал
+            return
+        }
         if (!sp.contains("muted_vol")) {
             sp.edit().putInt("muted_vol", am.getStreamVolume(AudioManager.STREAM_MUSIC)).commit()
             runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0) }
@@ -32,7 +36,18 @@ object Duck {
         }
     }
 
+    private var focus: android.media.AudioFocusRequest? = null
+    private fun duckFocus(ctx: Context, am: AudioManager) {
+        if (focus != null) return
+        val req = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setWillPauseWhenDucked(false).setAcceptsDelayedFocusGain(false).setOnAudioFocusChangeListener { }.build()
+        runCatching { am.requestAudioFocus(req); focus = req }
+    }
+
     fun restore(ctx: Context) {
+        focus?.let { f -> runCatching { ctx.getSystemService(AudioManager::class.java).abandonAudioFocusRequest(f) }; focus = null }
         val am = ctx.getSystemService(AudioManager::class.java); val sp = Cfg.p(ctx)
         if (sp.contains("muted_vol")) {
             runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, sp.getInt("muted_vol", 0), 0) }

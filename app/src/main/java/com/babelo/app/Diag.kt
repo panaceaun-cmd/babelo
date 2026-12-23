@@ -18,6 +18,7 @@ object Diag {
             append("режим: ${Cfg.effectiveMode(c)}; канал перевода: ${Cfg.dubChannel(c)}; громкость перевода: ${Cfg.dubVolPct(c)} %\n")
             append("громкость: ${st("медиа", AudioManager.STREAM_MUSIC)}, ${st("будильник", AudioManager.STREAM_ALARM)}, ${st("связь", AudioManager.STREAM_VOICE_CALL)}\n")
             append("режим звонка: ${am.ringerMode}; Не беспокоить (фильтр): $dnd; гарнитура: ${Route.name(Route.best(c))}\n")
+            append("гарнитура: тип ${Route.best(c)?.type ?: "нет"}; Bluetooth: ${Route.isBt(Route.best(c))}; устройство связи: ${if (Route.commDevice(c) != null) "есть" else "нет"}; режим аудио: ${am.mode}\n")
             append("синтезатор речи по умолчанию: $engine\n")
             append("перевод идёт: ${TranslateService.running}\n")
             append("сохранено muted_vol=${sp.contains("muted_vol")} saved_alarm=${sp.contains("saved_alarm")}\n")
