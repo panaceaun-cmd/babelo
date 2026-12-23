@@ -20,7 +20,7 @@ import kotlin.math.abs
 
 interface Stt { suspend fun transcribe(pcm: ShortArray, rate: Int, hint: String?): Pair<String, String> } // text, lang
 interface Translator { suspend fun translate(text: String, from: String, to: String): String }
-class Audio(val pcm: ShortArray, val rate: Int, val src: String = "")
+class Audio(val pcm: ShortArray, val rate: Int, val src: String = "", var text: String? = null, var lang: String? = null)
 interface Tts { suspend fun synth(text: String, lang: String): Audio }
 
 /** Growable sample buffer (no boxing, no garbage per audio block). */
@@ -689,7 +689,10 @@ class DubPlayer(private val ctx: android.content.Context, private val forceCh: I
     private var usedUsage = -1
     private var devCb: android.media.AudioDeviceCallback? = null
 
+    private var lastText: String? = null
+    private var lastLang: String? = null
     fun write(a: Audio) {
+        if (a.text != null) { lastText = a.text; lastLang = a.lang }
         if (first) {                                                      // diagnostics shown on the main screen
             first = false
             var peak = 0; for (s in a.pcm) peak = maxOf(peak, abs(s.toInt()))
@@ -739,7 +742,19 @@ class DubPlayer(private val ctx: android.content.Context, private val forceCh: I
                 if (t.playbackHeadPosition > 0) break
                 forcedUsage = null; forcedNoPref = false
             }
-            if (t.playbackHeadPosition == 0) { forcedUsage = null; forcedNoPref = false }
+            if (t.playbackHeadPosition == 0) {
+                forcedUsage = null; forcedNoPref = false
+                val act = runCatching { ctx.getSystemService(AudioManager::class.java).activePlaybackConfigurations.size }.getOrDefault(-1)
+                note += " [состояние трека ${t.playState}, активных потоков $act — звук не пошёл ни одним способом; аварийно: системный голос, канал перевода → медиа]"
+                Cfg.p(ctx).edit().putInt("dub_ch", 0).apply()          // дальше оригинал не глушим, перевод идёт обычным звуком: слышно всегда
+                Duck.restore(ctx)
+                val txt = lastText; val lg = lastLang
+                release()
+                if (txt != null && lg != null) runCatching { Engines.lastResort(ctx, txt, lg) }
+                val sp0 = ctx.getSharedPreferences("b", android.content.Context.MODE_PRIVATE)
+                sp0.edit().putString("dub_info", (sp0.getString("dub_info", "") ?: "") + note).apply()
+                return
+            }
         }
         while (t.playbackHeadPosition.toLong() < frames && System.currentTimeMillis() < limit) delay(20)
         val am = ctx.getSystemService(AudioManager::class.java)

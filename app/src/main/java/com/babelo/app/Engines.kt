@@ -70,6 +70,8 @@ object Engines {
 
     fun isSystemVoice(ctx: Context, lang: String) = Cfg.voiceId(ctx, lang)?.startsWith("sys") == true
     suspend fun speakSystem(ctx: Context, text: String, lang: String) { initTts(ctx); sys!!.speak(text, lang) }
+    /** Последняя надежда: системный синтезатор говорит сам, обычным звуком (канал «медиа»). */
+    suspend fun lastResort(ctx: Context, text: String, lang: String) { initTts(ctx); sys!!.lastResort(text, lang) }
     suspend fun sysSynth(ctx: Context, text: String, lang: String): Audio { initTts(ctx); return sys!!.synth(text, lang) }
     suspend fun sayNow(ctx: Context, text: String, lang: String, rate: Float) { initTts(ctx); sys!!.say(text, lang, rate) }
     /** Фраза ставится в очередь: договаривается до конца, следующая звучит после неё. */
@@ -190,7 +192,24 @@ class SystemTtsEngine(private val ctx: Context) {
         }
     }
 
+    /** Системный голос напрямую, обычным звуком: канал «медиа», оригинал не глушится. */
+    suspend fun lastResort(text: String, lang: String) {
+        val t = ensure(); configure(t, lang)
+        t.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+        val done = CompletableDeferred<Boolean>(); val id = "r" + System.nanoTime()
+        t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(u: String?) {}
+            override fun onDone(u: String?) { if (u == id) done.complete(true) }
+            override fun onError(u: String?) { if (u == id) done.complete(false) }
+            override fun onError(u: String?, code: Int) { if (u == id) done.complete(false) }
+        })
+        if (t.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), id) == TextToSpeech.SUCCESS) withTimeoutOrNull(30000) { done.await() }
+    }
+
     private suspend fun speakDirect(text: String, lang: String) {
+        playViaTrack(text, lang, null); return                      // всегда через свой проигрыватель: так видно, пошёл ли звук, и есть запасные пути
+        @Suppress("UNREACHABLE_CODE")
         if (Route.best(ctx) != null) { playViaTrack(text, lang, null); return }
         val t = ensure()
         configure(t, lang)
@@ -217,7 +236,7 @@ class SystemTtsEngine(private val ctx: Context) {
     }
     /** Starts speaking at once and returns (the synchronous mode schedules phrases by video time). */
     suspend fun say(text: String, lang: String, rate: Float, queued: Boolean = false) {
-        if (Route.best(ctx) != null) {
+        if (true) {
             val prev = viaJob
             if (!queued) { prev?.cancel(); viaPlayer?.release() }
             viaJob = viaScope.launch { if (queued) prev?.join(); runCatching { playViaTrack(text, lang, rate) } }
@@ -249,7 +268,7 @@ class SystemTtsEngine(private val ctx: Context) {
         })
         if (t.synthesizeToFile(text, Bundle(), f, id) != TextToSpeech.SUCCESS) throw IllegalStateException("синтезатор отклонил запрос")
         if (withTimeoutOrNull(25000) { done.await() } != true) throw IllegalStateException("системный синтез не завершился")
-        return readWav(f)
+        return readWav(f).also { it.text = text; it.lang = lang }
     }
 
     private fun readWav(f: File): Audio {
@@ -283,7 +302,7 @@ class RouterTts(private val ctx: Context, private val piper: SherpaTts, private 
         val id = Cfg.voiceId(ctx, lang)
         if (id != null && id.startsWith("sys")) return sys.synth(text, lang)
         val a = runCatching { piper.synth(text, lang) }.getOrNull()
-        if (a != null && a.pcm.size > a.rate / 10 && peakOf(a) > 300) return a
+        if (a != null && a.pcm.size > a.rate / 10 && peakOf(a) > 300) { a.text = text; a.lang = lang; return a }
         val s = sys.synth(text, lang)
         return Audio(s.pcm, s.rate, "системный голос (Piper не дал звук)")
     }
