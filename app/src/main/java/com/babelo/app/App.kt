@@ -16,6 +16,9 @@ class App : Application() {
         Cfg.p(this).let { p ->
             if (!p.getBoolean("mig9", false)) { p.edit().remove("dub_ch").putBoolean("mig9", true).apply() }   // new default: original silenced
         }
+        Cfg.p(this).let { p ->
+            if (!p.getBoolean("mig10", false)) { p.edit().putInt("dub_ch", 1).remove("dub_ch_auto").putBoolean("mig10", true).apply() }   // канал «медиа» был выставлен аварийно — возвращаем отдельный канал с выключенным оригиналом
+        }
         Duck.restore(this)                                 // levels left over from an interrupted translation
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->

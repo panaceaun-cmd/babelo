@@ -711,6 +711,7 @@ class DubPlayer(private val ctx: android.content.Context, private val forceCh: I
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                 .setBufferSizeInBytes(rate * 2 * 8).setTransferMode(AudioTrack.MODE_STREAM).build()
             track!!.setVolume(1f)
+            if (android.os.Build.VERSION.SDK_INT >= 31) runCatching { track!!.setStartThresholdInFrames(maxOf(1, rate / 20)) }   // Android 12+: иначе трек ждёт, пока заполнится весь буфер (8 с), и короткая фраза не звучит вовсе
             if (!forcedNoPref) {
                 runCatching { track!!.setPreferredDevice(Route.target(ctx)) }          // Bluetooth-гарнитура или наушники, если подключены
                 devCb = Route.watch(ctx) { runCatching { track?.setPreferredDevice(Route.target(ctx)) } }
@@ -746,7 +747,7 @@ class DubPlayer(private val ctx: android.content.Context, private val forceCh: I
                 forcedUsage = null; forcedNoPref = false
                 val act = runCatching { ctx.getSystemService(AudioManager::class.java).activePlaybackConfigurations.size }.getOrDefault(-1)
                 note += " [состояние трека ${t.playState}, активных потоков $act — звук не пошёл ни одним способом; аварийно: системный голос, канал перевода → медиа]"
-                Cfg.p(ctx).edit().putInt("dub_ch", 0).apply()          // дальше оригинал не глушим, перевод идёт обычным звуком: слышно всегда
+                Cfg.p(ctx).edit().putInt("dub_ch", 0).putBoolean("dub_ch_auto", true).apply()          // дальше оригинал не глушим, перевод идёт обычным звуком: слышно всегда
                 Duck.restore(ctx)
                 val txt = lastText; val lg = lastLang
                 release()

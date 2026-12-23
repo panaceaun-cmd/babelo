@@ -63,6 +63,15 @@ object Duck {
         }
     }
 
+    /** Быстро выключить/включить звук оригинала видео. Возвращает true, если оригинал теперь выключен. */
+    fun toggleOriginal(ctx: Context): Boolean {
+        val am = ctx.getSystemService(AudioManager::class.java); val sp = Cfg.p(ctx)
+        if (sp.contains("muted_vol")) { restore(ctx); return false }
+        sp.edit().putInt("muted_vol", am.getStreamVolume(AudioManager.STREAM_MUSIC)).commit()
+        runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0) }
+        return true
+    }
+
     /** Side volume buttons while translating: changes the translation volume (dub_vol, %) in steps of 10. Returns the new value. */
     fun step(ctx: Context, up: Boolean): Int {
         val v = Cfg.dubVolPct(ctx)

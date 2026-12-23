@@ -66,6 +66,10 @@ object MenuOverlay {
         top.addView(small("▶ Начать перевод", 1) { hide(ctx); Toggle.begin(ctx) })
         top.addView(small("■ Стоп", 4) { Toggle.stopNow(ctx) })
         panel.addView(top)
+        panel.addView(button("🔇 Выключить / включить звук оригинала") {
+            val off = Duck.toggleOriginal(ctx)
+            android.widget.Toast.makeText(ctx, if (off) "Оригинал выключен (слышен только перевод)" else "Оригинал включён", android.widget.Toast.LENGTH_SHORT).show()
+        })
         val modeNames = listOf("Режим: непрерывный (подгрузка, потом только перевод)",
             "Режим: прерывистый (оригинал, потом тот же отрывок с переводом)")
         val modeKeys = listOf("continuous", "interrupted")
