@@ -27,6 +27,7 @@ object Duck {
                 am.setStreamVolume(AudioManager.STREAM_ALARM, (max * 6 / 10).coerceAtLeast(1), 0)
                 sp.edit().putBoolean("alarm_norm", true).commit()
             } else if (am.getStreamVolume(AudioManager.STREAM_ALARM) == 0) am.setStreamVolume(AudioManager.STREAM_ALARM, (max * 4 / 10).coerceAtLeast(1), 0)
+            Unit
         }
         if (ch == 2 && Route.isBt(Route.best(ctx))) {         // Bluetooth: the translation is on the call channel of the headset
             if (!sp.contains("saved_call")) sp.edit().putInt("saved_call", am.getStreamVolume(AudioManager.STREAM_VOICE_CALL)).commit()
