@@ -609,6 +609,15 @@ class ScreenTranslatorService : Service() {
     // ---- translation of one line: the built-in offline translator (ML Kit, ~59 languages) first, Google online as a reserve ----
     private fun translateLine(text: String): String? {
         synchronized(cache) { cache[text]?.let { return if (it.isEmpty()) null else it } }
+        val (res, same) = translateRaw(text)
+        // строка уже на языке перевода - не трогаем; но чужие слова внутри неё (platform, update...) переводим
+        val out = if (same) mixedFix(text) else if (res.isNullOrBlank()) null else res
+        synchronized(cache) { cache[text] = out ?: ""; if (cache.size > 800) cache.clear() }
+        return out
+    }
+
+    /** (перевод, «строка уже на языке перевода»): сначала встроенный офлайн-переводчик, Google - запасной. */
+    private fun translateRaw(text: String): Pair<String?, Boolean> {
         val offlineFirst = getSharedPreferences("cfg", MODE_PRIVATE).getBoolean("st_offline_first", true)
         var res: String? = null
         var same = false
@@ -636,9 +645,62 @@ class ScreenTranslatorService : Service() {
                 if (o != null) { res = o.first; same = o.second }
             }
         }
-        val out = if (same || res.isNullOrBlank()) null else res
-        synchronized(cache) { cache[text] = out ?: ""; if (cache.size > 800) cache.clear() }
-        return out
+        return Pair(res, same)
+    }
+
+    private fun scriptOfLang(code: String): Character.UnicodeScript = when (code) {
+        "ru", "uk", "be", "bg", "sr", "mk", "kk", "ky", "mn", "tg" -> Character.UnicodeScript.CYRILLIC
+        "el" -> Character.UnicodeScript.GREEK
+        "ar", "fa", "ur", "ps", "ku" -> Character.UnicodeScript.ARABIC
+        "he", "yi" -> Character.UnicodeScript.HEBREW
+        "ja" -> Character.UnicodeScript.HIRAGANA
+        "ko" -> Character.UnicodeScript.HANGUL
+        "zh" -> Character.UnicodeScript.HAN
+        "hi", "mr", "ne" -> Character.UnicodeScript.DEVANAGARI
+        "th" -> Character.UnicodeScript.THAI
+        "bn" -> Character.UnicodeScript.BENGALI
+        "ka" -> Character.UnicodeScript.GEORGIAN
+        "hy" -> Character.UnicodeScript.ARMENIAN
+        else -> Character.UnicodeScript.LATIN
+    }
+
+    /**
+     * Строка на языке перевода с вкраплениями чужих слов: переводятся только цепочки слов другого алфавита
+     * («Возможности зависят от platform» -> «...от платформа»). Названия (все слова с заглавной: Google Play Store) и короткие слова остаются как есть.
+     * Возвращает исправленную строку или null, если чужих слов нет.
+     */
+    private fun mixedFix(text: String): String? {
+        val mine = scriptOfLang(dst)
+        val tokens = text.split(" ").toMutableList()
+        fun foreign(t: String): Boolean {
+            val letters = t.filter { it.isLetter() }
+            if (letters.length < 1) return false
+            val sc = Character.UnicodeScript.of(letters[0].code)
+            if (sc == Character.UnicodeScript.COMMON || sc == Character.UnicodeScript.INHERITED) return false
+            return if (mine == Character.UnicodeScript.HIRAGANA) sc != Character.UnicodeScript.HIRAGANA && sc != Character.UnicodeScript.KATAKANA && sc != Character.UnicodeScript.HAN
+                   else sc != mine
+        }
+        var changed = false
+        var i = 0
+        while (i < tokens.size) {
+            if (!foreign(tokens[i])) { i++; continue }
+            var j = i
+            while (j < tokens.size && foreign(tokens[j])) j++
+            val run = tokens.subList(i, j).toList()
+            val words = run.map { w -> w.trim { !it.isLetterOrDigit() } }.filter { it.isNotEmpty() }
+            val brand = words.all { w -> w[0].isUpperCase() || w.any { it.isDigit() } || w.drop(1).any { it.isUpperCase() } }
+            val tiny = words.sumOf { it.count { c -> c.isLetter() } } < 3
+            if (!brand && !tiny) {
+                val joined = run.joinToString(" ")
+                val tr = translateRaw(joined).first
+                if (!tr.isNullOrBlank() && !tr.equals(joined, ignoreCase = true)) {
+                    for (k in i until j) tokens[k] = if (k == i) tr else ""
+                    changed = true
+                }
+            }
+            i = j
+        }
+        return if (changed) tokens.filter { it.isNotEmpty() }.joinToString(" ") else null
     }
 
     // ---- built-in (offline) translator: ML Kit, any pair of its languages (through English); models are downloaded once ----
