@@ -163,7 +163,6 @@ class MainActivity : Activity() {
     private fun render() {
         th = Theme.colors(this)
         window.statusBarColor = th.bg; window.navigationBarColor = th.bg
-        goFullScreen()
         info = null; voiceSp = null; statusTv = null; barPb = null; btnN = 0
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(8), dp(14), dp(16))
@@ -173,6 +172,7 @@ class MainActivity : Activity() {
         header(root)
         when (page) { "vt" -> buildVt(root); "settings" -> buildSettings(root); else -> buildHome(root) }
         setContentView(ScrollView(this).apply { setBackgroundColor(th.bg); isFillViewport = true; addView(root, ViewGroup.LayoutParams(-1, -2)) })
+        goFullScreen()                                                            // только после setContentView: до него у окна ещё нет DecorView (сбой на Android 17)
         root.requestApplyInsets()
         if (page == "vt") fillVoices()
         showDl()
@@ -180,11 +180,13 @@ class MainActivity : Activity() {
 
     /** На весь экран: строка состояния скрыта (свайп сверху показывает её на миг), баннер у самого верха. */
     private fun goFullScreen() {
-        if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
-        if (Build.VERSION.SDK_INT >= 30) {
-            window.setDecorFitsSystemWindows(false)
-            window.insetsController?.let { it.hide(android.view.WindowInsets.Type.statusBars()); it.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
-        }
+        try {
+            if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
+            if (Build.VERSION.SDK_INT >= 30) {
+                window.setDecorFitsSystemWindows(false)
+                window.insetsController?.let { it.hide(android.view.WindowInsets.Type.statusBars()); it.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
+            }
+        } catch (e: Throwable) { Cfg.p(this).edit().putString("last_crash", "goFullScreen: $e").apply() }   // полный экран — украшение, из-за него программа закрываться не должна
     }
 
     private fun header(root: LinearLayout) {
