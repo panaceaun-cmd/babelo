@@ -165,16 +165,41 @@ class TtActivity : Activity() {
     private fun dst() = langs[spDst.selectedItemPosition]
 
     // ---------------------------------------------------------------- интерфейс
-    private fun circle(label: String, bg: Int, size: Int, onClick: () -> Unit) = TextView(this).apply {
-        text = label; textSize = 24f; gravity = Gravity.CENTER; setTextColor(TtTheme.text)
-        background = TtTheme.circleBg(bg, ::dp)
-        layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)).apply { setMargins(dp(12), dp(6), dp(12), dp(6)) }
-        setOnClickListener { onClick() }
+    /** Значки из набора пользователя вместо символов: те же, что в Talking Translator на Windows. */
+    private val ttIcons = mapOf("⧉" to "doc", "✎" to "docadd", "★" to "star", "🕘" to "history", "🎓" to "info", "🎙" to "mic",
+        "⚙" to "gear", "⇄" to "refresh", "🔊" to "volume", "✕" to "broom")
+
+    private fun iconView(label: String, w: Int, h: Int, pad: Int): View? {
+        val id = resources.getIdentifier("ic_" + (ttIcons[label] ?: return null), "drawable", packageName)
+        if (id == 0) return null
+        return android.widget.ImageView(this).apply {
+            setImageResource(id); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            setPadding(pad, pad, pad, pad); layoutParams = LinearLayout.LayoutParams(w, h)
+        }
     }
 
-    private fun icon(label: String, color: Int, onClick: () -> Unit) = TextView(this).apply {
-        text = label; textSize = 22f; setTextColor(color)
-        setPadding(dp(7), dp(8), dp(7), dp(8)); setOnClickListener { onClick() }
+    private fun circle(label: String, bg: Int, size: Int, onClick: () -> Unit): View {
+        val v = iconView(label, dp(size), dp(size), dp(4))
+        if (v != null) {
+            (v.layoutParams as LinearLayout.LayoutParams).setMargins(dp(12), dp(6), dp(12), dp(6))
+            v.setOnClickListener { onClick() }
+            return v
+        }
+        return TextView(this).apply {
+            text = label; textSize = 24f; gravity = Gravity.CENTER; setTextColor(TtTheme.text)
+            background = TtTheme.circleBg(bg, ::dp)
+            layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)).apply { setMargins(dp(12), dp(6), dp(12), dp(6)) }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun icon(label: String, color: Int, onClick: () -> Unit): View {
+        val v = iconView(label, dp(40), dp(40), dp(4))
+        if (v != null) { v.setOnClickListener { onClick() }; return v }
+        return TextView(this).apply {
+            text = label; textSize = 22f; setTextColor(color)
+            setPadding(dp(7), dp(8), dp(7), dp(8)); setOnClickListener { onClick() }
+        }
     }
 
     private fun spacer() = View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }
