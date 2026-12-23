@@ -179,6 +179,20 @@ class Dictaphone(private val act: Activity, private val langs: List<Pair<String,
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
         root.addView(out, LinearLayout.LayoutParams(-1, 0, 0.8f).apply { topMargin = dp(6) })
+        // Режим правки: когда открыта клавиатура, остальные строки прячутся и редактируемое поле занимает всё свободное место — строку, которую правишь, видно
+        val editHide = ArrayList<View>()
+        for (i in 0 until root.childCount) { val v = root.getChildAt(i); if (v !== head && v !== txt && v !== out) editHide.add(v) }
+        val doneBtn = pill("✔ Готово", 1) { exitEdit() }.apply { visibility = View.GONE }
+        head.addView(doneBtn, 1)
+        txt.setOnFocusChangeListener { _, h -> if (h) enterEdit(txt) }
+        out.setOnFocusChangeListener { _, h -> if (h) enterEdit(out) }
+        root.viewTreeObserver.addOnGlobalLayoutListener {
+            if (editing != null && System.currentTimeMillis() - editT0 > 900) {
+                val vis = root.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) ?: true
+                if (!vis) exitEdit()                                   // клавиатуру закрыли кнопкой «назад» — возвращаем обычный вид
+            }
+        }
+        editFns = Triple(editHide, doneBtn, root)
         dlg.setContentView(root)
         dlg.window?.apply {
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -187,6 +201,32 @@ class Dictaphone(private val act: Activity, private val langs: List<Pair<String,
         }
         dlg.setOnDismissListener { running = false; live = false; gen++; host.stopSpeak(); saveItem(); host.foreground(false) }
         dlg.show()
+    }
+
+    private var editing: EditText? = null
+    private var editT0 = 0L
+    private var editFns: Triple<ArrayList<View>, View, ViewGroup>? = null
+    private fun enterEdit(f: EditText) {
+        val (hide, done, _) = editFns ?: return
+        if (editing === f) return
+        editing = f; editT0 = System.currentTimeMillis()
+        hide.forEach { it.visibility = View.GONE }
+        (if (f === txt) out else txt).visibility = View.GONE
+        f.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(6) }
+        done.visibility = View.VISIBLE
+        f.requestLayout()
+    }
+    private fun exitEdit() {
+        val (hide, done, _) = editFns ?: return
+        if (editing == null) return
+        editing = null
+        hide.forEach { it.visibility = View.VISIBLE }
+        txt.visibility = View.VISIBLE; out.visibility = View.VISIBLE
+        txt.layoutParams = LinearLayout.LayoutParams(-1, 0, 1.3f).apply { topMargin = dp(6) }
+        out.layoutParams = LinearLayout.LayoutParams(-1, 0, 0.8f).apply { topMargin = dp(6) }
+        done.visibility = View.GONE
+        runCatching { (act.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(txt.windowToken, 0) }
+        txt.clearFocus(); out.clearFocus()
     }
 
     // ---------------------------------------------------------------- запись
