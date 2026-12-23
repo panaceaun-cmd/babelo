@@ -90,6 +90,7 @@ class ScreenTranslatorService : Service() {
     private var sw = 0
     private var sh = 0
     private var dst = "ru"
+    private var langsText = ""
     private val kit = HashMap<String, Translator>()
     private val cache = HashMap<String, String>()
     private val pool = Executors.newFixedThreadPool(6)
@@ -130,7 +131,10 @@ class ScreenTranslatorService : Service() {
         val p = getSharedPreferences("cfg", MODE_PRIVATE)
         val srcCodes = listOf(p.getString("st_l1", "en"), p.getString("st_l2", "es"), p.getString("st_l3", ""))
             .filterNotNull().filter { c -> c.isNotEmpty() && LANGS.any { it.code == c } }.distinct()
-        val sources = srcCodes.mapNotNull { c -> LANGS.firstOrNull { it.code == c } }.ifEmpty { listOf(LANGS.first { it.code == "en" }) }
+        val chosen = srcCodes.mapNotNull { c -> LANGS.firstOrNull { it.code == c } }.ifEmpty { listOf(LANGS.first { it.code == "en" }) }
+        // язык телефона читаем всегда: иначе экран на нём (например, русский) «не распознаётся», а его надо переводить на другой язык
+        val phone = LANGS.firstOrNull { it.code == com.babelo.app.sv.uiCode(this) }
+        val sources = (chosen + listOfNotNull(phone)).distinctBy { it.code }.take(4)
         dst = p.getString("st_dst", "") .let { if (it.isNullOrEmpty()) com.babelo.app.sv.uiCode(this) else it }
         StLog.add(this, "Языки текста: ${sources.joinToString { it.code }} → перевод на $dst")
         val wantLive = p.getBoolean("st_live", false)
@@ -156,7 +160,7 @@ class ScreenTranslatorService : Service() {
             if (!api.init(filesDir.absolutePath, tags.joinToString("+"))) { toast("Не удалось запустить распознавание текста"); main.post { stopSelf() }; return@post }
             api.pageSegMode = TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT
             tess = api
-            StLog.add(this, "Распознавание готово (${tags.joinToString("+")})")
+            langsText = tags.joinToString("+"); StLog.add(this, "Распознавание готово (${tags.joinToString("+")})")
             prepareOffline(sources.map { it.code })
             if (wantLive) main.post { setLive(true) }
         }
@@ -275,8 +279,8 @@ class ScreenTranslatorService : Service() {
     private val GREEN = Color.rgb(31, 170, 75)
 
     private fun chip(t: String, f: () -> Unit) = TextView(this).apply {
-        text = t; textSize = 13f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
-        setPadding(dp(12), dp(6), dp(12), dp(6)); setOnClickListener { f() }
+        text = t; textSize = 12f; maxLines = 1; isSingleLine = true; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+        setPadding(dp(10), dp(6), dp(10), dp(6)); setOnClickListener { f() }
         paint(this, false)
     }
 
@@ -302,8 +306,8 @@ class ScreenTranslatorService : Service() {
         val b = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         fun gap() = View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(6), 1) }
         val back = chip("◀") { sleep(); Launcher.show(applicationContext) }
-        val live = chip("Перевести экран") { setLive(!live) }
-        val rec = chip("Распознать/копировать") { recognize() }
+        val live = chip("Перевод") { setLive(!live) }
+        val rec = chip("Распознать") { recognize() }
         val menu = chip("Меню") { toggleMenu() }
         val close = chip("✕") { sleep() }
         btnLive = live; btnRec = rec
@@ -372,7 +376,7 @@ class ScreenTranslatorService : Service() {
         btnRec?.let { paint(it, true) }
         bar?.alpha = 0f
         main.postDelayed({ worker?.post { val bmp0 = snapshot(); val items = try { notOwn(scan(bmp0)) } finally { bmp0?.recycle() }; main.post { bar?.alpha = 1f; busy = false
-            if (items.isEmpty()) { btnRec?.let { paint(it, false) }; toast("Текст на экране не найден") } else showResults(items, true) } } }, 400)
+            if (items.isEmpty()) { btnRec?.let { paint(it, false) }; toast("Текст не найден. Читаются языки: " + (tess?.let { langsText } ?: "—") + ". Добавьте язык текста в Меню → Настройки") } else showResults(items, true) } } }, 400)
     }
 
     // ---- "Перевести экран" (F8): live translation ----
