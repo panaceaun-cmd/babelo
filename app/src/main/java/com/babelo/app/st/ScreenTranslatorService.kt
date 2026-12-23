@@ -11,7 +11,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Typeface
@@ -69,8 +73,10 @@ class ScreenTranslatorService : Service() {
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
-    @Volatile private var frame: Bitmap? = null
-    private var lastConv = 0L
+    private var stage: Bitmap? = null                 // последний кадр экрана (копируется каждый раз заново в тот же Bitmap)
+    private var stageW = 0
+    private val stageLock = Any()
+    @Volatile private var frameSeq = 0L
     private var tess: TessBaseAPI? = null
     private var bar: LinearLayout? = null
     private var barLp: WindowManager.LayoutParams? = null
@@ -171,20 +177,95 @@ class ScreenTranslatorService : Service() {
         ServiceCompat.startForeground(this, 3, n, type)
     }
 
-    // ---- screen frames ----
+    // ---- screen frames: каждый кадр без пропусков копируется в один и тот же Bitmap (раньше кадры отбрасывались по таймеру,
+    // и последний кадр после остановки прокрутки мог потеряться - отсюда «перевод не всё») ----
     private fun onFrame(rd: ImageReader) {
         val img = try { rd.acquireLatestImage() } catch (e: Exception) { null } ?: return
         try {
-            val now = System.currentTimeMillis()
-            if (now - lastConv < 250) return
-            lastConv = now
             val pl = img.planes[0]
-            val pad = pl.rowStride - pl.pixelStride * img.width
-            val full = Bitmap.createBitmap(img.width + pad / pl.pixelStride, img.height, Bitmap.Config.ARGB_8888)
-            full.copyPixelsFromBuffer(pl.buffer)
-            frame = if (pad > 0) Bitmap.createBitmap(full, 0, 0, img.width, img.height) else full
+            val pw = pl.rowStride / pl.pixelStride
+            synchronized(stageLock) {
+                var st = stage
+                if (st == null || st.width != pw || st.height != img.height) {
+                    st?.recycle()
+                    st = Bitmap.createBitmap(pw, img.height, Bitmap.Config.ARGB_8888)
+                    stage = st
+                }
+                stageW = img.width
+                pl.buffer.rewind()
+                st!!.copyPixelsFromBuffer(pl.buffer)
+                frameSeq++
+            }
         } catch (e: Exception) {
         } finally { img.close() }
+    }
+
+    /** Независимая копия последнего кадра (видимая часть экрана). */
+    private fun snapshot(): Bitmap? = synchronized(stageLock) {
+        val st = stage ?: return@synchronized null
+        try {
+            val w = minOf(stageW, st.width)
+            val out = Bitmap.createBitmap(w, st.height, Bitmap.Config.ARGB_8888)
+            Canvas(out).drawBitmap(st, Rect(0, 0, w, st.height), Rect(0, 0, w, st.height), null)
+            out
+        } catch (e: Throwable) { null }
+    }
+
+    private class Grid(val gw: Int, val gh: Int, val lum: IntArray)
+    private val CELL = 6
+
+    /** Грубая сетка яркости экрана: по ней видно, что экран прокрутили или он сменился. */
+    private fun grid(): Grid? = synchronized(stageLock) {
+        val st = stage ?: return@synchronized null
+        val w = minOf(stageW, st.width)
+        val gw = w / CELL; val gh = st.height / CELL
+        if (gw < 4 || gh < 4) return@synchronized null
+        val lum = IntArray(gw * gh)
+        for (gy in 0 until gh) for (gx in 0 until gw) {
+            val px = st.getPixel(gx * CELL + CELL / 2, gy * CELL + CELL / 2)
+            lum[gy * gw + gx] = (Color.red(px) * 3 + Color.green(px) * 6 + Color.blue(px)) / 10
+        }
+        Grid(gw, gh, lum)
+    }
+
+    /** Клетки, которые не сравниваются: под найденными строками (там наш перевод), под панелью кнопок и в строке состояния. */
+    private fun maskFor(g: Grid, items: List<OcrItem>): BooleanArray {
+        val m = BooleanArray(g.gw * g.gh)
+        fun mark(r: Rect, grow: Int) {
+            val x0 = (r.left / CELL - grow).coerceIn(0, g.gw - 1); val x1 = (r.right / CELL + grow).coerceIn(0, g.gw - 1)
+            val y0 = (r.top / CELL - grow).coerceIn(0, g.gh - 1); val y1 = (r.bottom / CELL + grow).coerceIn(0, g.gh - 1)
+            for (y in y0..y1) for (x in x0..x1) m[y * g.gw + x] = true
+        }
+        for (i in items) mark(i.rect, 1)
+        for (r in ownRects()) mark(r, 1)
+        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+        val sb = if (id > 0) resources.getDimensionPixelSize(id) else dp(24)
+        mark(Rect(0, 0, g.gw * CELL, sb), 0)
+        return m
+    }
+
+    private fun changed(a: Grid, b: Grid, mask: BooleanArray?): Boolean {
+        if (a.gw != b.gw || a.gh != b.gh) return true
+        var free = 0; var diff = 0
+        for (i in a.lum.indices) {
+            if (mask != null && mask[i]) continue
+            free++
+            if (Math.abs(a.lum[i] - b.lum[i]) > 28) diff++
+        }
+        return diff > maxOf(5, free / 150)
+    }
+
+    /** Окна самой программы (панель кнопок, меню): их текст не читаем и не переводим. */
+    private fun ownRects(): List<Rect> {
+        val out = ArrayList<Rect>()
+        bar?.let { b -> val y = barLp?.y ?: 0; val w = b.width; out.add(Rect((sw - w) / 2, y, (sw + w) / 2, y + b.height)) }
+        menuView?.let { v -> val y = (barLp?.y ?: 0) + dp(44); out.add(Rect((sw - v.width) / 2, y, (sw + v.width) / 2, y + v.height)) }
+        return out
+    }
+
+    private fun notOwn(items: List<OcrItem>): List<OcrItem> {
+        val own = ownRects()
+        return if (own.isEmpty()) items else items.filter { i -> own.none { Rect.intersects(it, i.rect) } }
     }
 
     // ---- two small buttons at the very top: "Перевести экран" (like F8) and "Распознать/копировать" (like F9) ----
@@ -290,7 +371,7 @@ class ScreenTranslatorService : Service() {
         removeResults()
         btnRec?.let { paint(it, true) }
         bar?.alpha = 0f
-        main.postDelayed({ worker?.post { val items = scan(); main.post { bar?.alpha = 1f; busy = false
+        main.postDelayed({ worker?.post { val bmp0 = snapshot(); val items = try { notOwn(scan(bmp0)) } finally { bmp0?.recycle() }; main.post { bar?.alpha = 1f; busy = false
             if (items.isEmpty()) { btnRec?.let { paint(it, false) }; toast("Текст на экране не найден") } else showResults(items, true) } } }, 400)
     }
 
@@ -301,53 +382,207 @@ class ScreenTranslatorService : Service() {
         btnLive?.let { paint(it, on) }
         if (on) {
             removeResults()
+            resetLiveState()
             btnRec?.let { paint(it, false) }
             Toast.makeText(applicationContext, "Живой перевод включён", Toast.LENGTH_SHORT).show()
             worker?.post { liveLoop() }
-        } else removeResults()
+        } else { removeResults(); resetLiveState() }
     }
+
+    // ---- живой перевод без мигания: окно с переводом создаётся один раз и только меняет строки на месте.
+    // Экран не трогаем, пока он не изменился (прокрутка, новая страница): сравниваем грубую сетку яркости.
+    // Когда экран остановился - читаем чистый кадр (перевода на нём ещё нет), переводим и показываем. ----
+    private var shownGrid: Grid? = null
+    private var shownItems: List<OcrItem> = emptyList()
+    private var prevGrid: Grid? = null
+    private var emptyGrid: Grid? = null
+    private var settle = 0
+
+    private fun resetLiveState() { shownGrid = null; shownItems = emptyList(); prevGrid = null; emptyGrid = null; settle = 0 }
 
     private fun liveLoop() {
         if (!live || !alive) return
         if (tess == null) { worker?.postDelayed({ liveLoop() }, 500); return }
-        main.post { resultView?.alpha = 0f; bar?.alpha = 0f }
-        Thread.sleep(350)
-        val items = translateItems(scan())
-        main.post {
-            bar?.alpha = 1f
-            if (live) { if (items.isEmpty()) removeResults() else showResults(items, false) }
+        try { liveStep() } catch (e: Throwable) { StLog.add(this, "ОШИБКА живого перевода: $e") }
+        worker?.postDelayed({ liveLoop() }, 300)
+    }
+
+    private fun liveStep() {
+        val cur = grid() ?: return
+        val sg = shownGrid
+        if (sg != null) {
+            if (changed(cur, sg, maskFor(cur, shownItems))) {            // экран прокрутили: старый перевод уже не на месте
+                main.post { resultView?.setItems(emptyList()) }
+                shownGrid = null; shownItems = emptyList(); prevGrid = cur; settle = 0
+            }
+            return
         }
-        worker?.postDelayed({ liveLoop() }, 600)
+        val eg = emptyGrid
+        if (eg != null) { if (!changed(cur, eg, maskFor(cur, emptyList()))) return else emptyGrid = null }
+        val pg = prevGrid
+        if (pg != null && !changed(cur, pg, maskFor(cur, emptyList()))) settle++ else settle = 0
+        prevGrid = cur
+        if (settle < 1) return
+        val bmp = snapshot() ?: return
+        val items = try { translateItems(notOwn(scan(bmp))) } finally { bmp.recycle() }
+        if (!live || !alive) return
+        val now = grid() ?: return
+        if (changed(now, cur, maskFor(now, emptyList()))) { prevGrid = now; settle = 0; return }       // пока читали, экран сдвинулся
+        if (items.isEmpty()) { emptyGrid = now; return }
+        main.post { showLiveView().setItems(items) }
+        // кадр уже с нашим переводом - с ним будем сравнивать дальше
+        Thread.sleep(120)
+        val s0 = frameSeq
+        var waited = 0
+        while (frameSeq == s0 && waited < 500) { Thread.sleep(25); waited += 25 }
+        Thread.sleep(80)
+        shownItems = items
+        shownGrid = grid()
+    }
+
+    private fun showLiveView(): ResultView {
+        resultView?.let { return it }
+        val rv = ResultView(this, emptyList()) { true }
+        val fl = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE     // приложение под ним работает как обычно
+        val lp = WindowManager.LayoutParams(-1, -1, overlayType(), fl, PixelFormat.TRANSLUCENT)
+        lp.gravity = Gravity.TOP or Gravity.START
+        try { wm.addView(rv, lp); resultView = rv } catch (e: Exception) { toast("Ошибка: ${e.message}") }
+        return rv
     }
 
     // ---- recognition (worker thread): all lines of the screen, no translation yet ----
-    private fun scan(): List<OcrItem> {
-        val bmp = frame
+    private class Seg(var l: Int, var t: Int, var r: Int, var b: Int, val sb: StringBuilder, var confSum: Float, var chars: Int)
+
+    /** Сколько em занимает рамка строки: по буквам внутри (с выносными элементами сверху/снизу или без). */
+    private fun emFor(text: String, h: Int): Float {
+        if (text.any { Character.UnicodeBlock.of(it).let { b -> b == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS || b == Character.UnicodeBlock.HIRAGANA ||
+                b == Character.UnicodeBlock.KATAKANA || b == Character.UnicodeBlock.HANGUL_SYLLABLES } }) return h / 1.0f
+        val asc = text.any { it.isUpperCase() || it.isDigit() || it in "bdfhklt" || it in "бдфйЙ" }
+        val desc = text.any { it in "gjpqy,;()Q" || it in "руцщдф" }
+        val f = when { asc && desc -> 0.96f; asc -> 0.76f; desc -> 0.73f; else -> 0.54f }
+        return h / f
+    }
+
+    /** Цвета: фон - самый частый цвет внутри рамки, текст - средний цвет самых отличающихся от фона точек. */
+    private fun estimateColors(bmp: Bitmap, r: Rect): Pair<Int, Int> {
+        try {
+            val x0 = r.left.coerceIn(0, bmp.width - 1); val y0 = r.top.coerceIn(0, bmp.height - 1)
+            val x1 = r.right.coerceIn(x0 + 1, bmp.width); val y1 = r.bottom.coerceIn(y0 + 1, bmp.height)
+            val stepX = maxOf(1, (x1 - x0) / 48); val stepY = maxOf(1, (y1 - y0) / 14)
+            val px = ArrayList<Int>()
+            var y = y0
+            while (y < y1) { var x = x0; while (x < x1) { px.add(bmp.getPixel(x, y)); x += stepX }; y += stepY }
+            if (px.isEmpty()) return Pair(Color.WHITE, Color.BLACK)
+            val cnt = HashMap<Int, Int>()
+            for (p in px) { val k = ((Color.red(p) shr 4) shl 8) or ((Color.green(p) shr 4) shl 4) or (Color.blue(p) shr 4); cnt[k] = (cnt[k] ?: 0) + 1 }
+            val mode = cnt.maxByOrNull { it.value }!!.key
+            var br = 0; var bg = 0; var bb = 0; var bn = 0
+            for (p in px) { val k = ((Color.red(p) shr 4) shl 8) or ((Color.green(p) shr 4) shl 4) or (Color.blue(p) shr 4)
+                if (k == mode) { br += Color.red(p); bg += Color.green(p); bb += Color.blue(p); bn++ } }
+            val bgc = Color.rgb(br / bn, bg / bn, bb / bn)
+            var fr = 0; var fg = 0; var fb = 0; var fn = 0
+            for (p in px) {
+                val d = Math.abs(Color.red(p) - Color.red(bgc)) + Math.abs(Color.green(p) - Color.green(bgc)) + Math.abs(Color.blue(p) - Color.blue(bgc))
+                if (d > 200) { fr += Color.red(p); fg += Color.green(p); fb += Color.blue(p); fn++ }
+            }
+            fun lum(c: Int) = 0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)
+            var fgc = if (fn >= 2) Color.rgb(fr / fn, fg / fn, fb / fn) else (if (lum(bgc) > 140) Color.BLACK else Color.WHITE)
+            if (Math.abs(lum(fgc) - lum(bgc)) < 70) fgc = if (lum(bgc) > 140) Color.BLACK else Color.WHITE
+            return Pair(bgc, fgc)
+        } catch (e: Exception) { return Pair(Color.WHITE, Color.BLACK) }
+    }
+
+    /** Один проход распознавания по картинке bmp (k - во сколько раз она увеличена относительно экрана); цвета берутся с настоящего кадра src. */
+    private fun ocrPass(api: TessBaseAPI, bmp: Bitmap, k: Float, src: Bitmap): List<OcrItem> {
+        api.setImage(bmp)
+        api.getUTF8Text()
+        val out = ArrayList<OcrItem>()
+        val it = api.resultIterator ?: return out
+        var seg: Seg? = null
+        fun flush() {
+            val g = seg ?: return
+            seg = null
+            val text = g.sb.toString().trim()
+            val rect = Rect((g.l / k).toInt(), (g.t / k).toInt(), Math.ceil((g.r / k).toDouble()).toInt(), Math.ceil((g.b / k).toDouble()).toInt())
+            val conf = if (g.chars > 0) g.confSum / g.chars else 0f
+            if (text.length >= 2 && text.any { c -> c.isLetter() } && rect.width() > 8 && rect.height() > 6 && conf >= 40f) {
+                val (bg, fg) = estimateColors(src, rect)
+                out.add(OcrItem(rect, text, null, bg, fg, emFor(text, rect.height()), conf))
+            }
+        }
+        try {
+            it.begin()
+            do {
+                val w = (it.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_WORD) ?: "").trim()
+                val r = it.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_WORD)
+                val conf = it.confidence(TessBaseAPI.PageIteratorLevel.RIL_WORD)
+                if (w.isEmpty() || r == null || conf < 30f || r.height() < 5) continue
+                val g = seg
+                if (g != null) {
+                    val gh = g.b - g.t; val rh = r.height()
+                    val ov = minOf(g.b, r.bottom) - maxOf(g.t, r.top)
+                    val h = maxOf(gh, rh)
+                    // то же слово-строка: по высоте совпадает, идёт правее и промежуток обычный (больше - это другой столбец таблицы)
+                    if (ov >= 0.5f * minOf(gh, rh) && r.left >= g.r - h * 0.3f && r.left - g.r <= h * 1.0f) {
+                        g.sb.append(' ').append(w)
+                        g.l = minOf(g.l, r.left); g.t = minOf(g.t, r.top); g.r = maxOf(g.r, r.right); g.b = maxOf(g.b, r.bottom)
+                        g.confSum += conf * w.length; g.chars += w.length
+                        continue
+                    }
+                    flush()
+                }
+                seg = Seg(r.left, r.top, r.right, r.bottom, StringBuilder(w), conf * w.length, w.length)
+            } while (it.next(TessBaseAPI.PageIteratorLevel.RIL_WORD))
+            flush()
+        } finally { it.delete() }
+        return out
+    }
+
+    /** Объединяет два прохода: строки второго добавляются, если не совпадают с найденными, или заменяют их при заметно большей уверенности. */
+    private fun mergePasses(a: List<OcrItem>, b: List<OcrItem>): List<OcrItem> {
+        val res = ArrayList(a)
+        for (n in b) {
+            val area = (n.rect.width() * n.rect.height()).toFloat().coerceAtLeast(1f)
+            val hits = res.filter { o -> Rect.intersects(o.rect, n.rect) &&
+                (maxOf(0, minOf(o.rect.right, n.rect.right) - maxOf(o.rect.left, n.rect.left)) * maxOf(0, minOf(o.rect.bottom, n.rect.bottom) - maxOf(o.rect.top, n.rect.top))) / area > 0.4f }
+            if (hits.isEmpty()) res.add(n)
+            else if (n.conf > (hits.maxOf { it.conf }) + 10f && n.text.length >= hits.sumOf { it.text.length } * 0.8) { res.removeAll(hits.toSet()); res.add(n) }
+        }
+        return res
+    }
+
+    private fun scan(bmp: Bitmap?): List<OcrItem> {
         val api = tess
         if (bmp == null || api == null) { StLog.add(this, "Кадра экрана нет (frame=${bmp != null}, ocr=${api != null})"); return emptyList() }
         val t0 = System.currentTimeMillis()
-        val items = ArrayList<OcrItem>()
+        var items: List<OcrItem> = emptyList()
+        var second = 0
         try {
-            api.setImage(bmp)
-            api.getUTF8Text()
-            val it = api.resultIterator
-            if (it != null) {
-                it.begin()
-                do {
-                    val txt = (it.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE) ?: "").replace(Regex("\\s+"), " ").trim()
-                    val r = it.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE)
-                    val conf = it.confidence(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE)
-                    if (r != null && conf >= 50 && txt.length >= 2 && txt.any { c -> c.isLetter() } && r.width() > 10 && r.height() > 10) {
-                        val rr = Rect(r)
-                        val bg = sampleBg(bmp, rr)
-                        val lum = (0.299 * Color.red(bg) + 0.587 * Color.green(bg) + 0.114 * Color.blue(bg))
-                        items.add(OcrItem(rr, txt, null, bg, if (lum > 140) Color.BLACK else Color.WHITE))
+            items = ocrPass(api, bmp, 1f, bmp)
+            val hs = items.map { it.rect.height() }.sorted()
+            val med = if (hs.isEmpty()) 0 else hs[hs.size / 2]
+            // мелкий шрифт (или почти ничего не найдено): Tesseract читает лучше буквы высотой от ~25 пикселей - увеличиваем кадр и читаем ещё раз
+            if (items.size < 3 || med < 24) {
+                var k = if (med > 0) 28f / med else 2f
+                k = k.coerceIn(1.5f, 3f)
+                k = minOf(k, 4200f / maxOf(bmp.width, bmp.height))
+                if (k >= 1.3f) {
+                    val big = Bitmap.createBitmap((bmp.width * k).toInt(), (bmp.height * k).toInt(), Bitmap.Config.ARGB_8888)
+                    val pt = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+                        val cm = ColorMatrix(floatArrayOf(1.25f, 0f, 0f, 0f, -20f, 0f, 1.25f, 0f, 0f, -20f, 0f, 0f, 1.25f, 0f, -20f, 0f, 0f, 0f, 1f, 0f))
+                        colorFilter = ColorMatrixColorFilter(cm)
                     }
-                } while (it.next(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE))
-                it.delete()
+                    Canvas(big).drawBitmap(bmp, null, Rect(0, 0, big.width, big.height), pt)
+                    try {
+                        val more = ocrPass(api, big, k, bmp)
+                        second = more.size
+                        items = mergePasses(items, more)
+                    } finally { big.recycle() }
+                }
             }
         } catch (e: Throwable) { StLog.add(this, "ОШИБКА распознавания: $e"); toast("Ошибка: ${e.message}") }
-        StLog.add(this, "Кадр ${bmp.width}x${bmp.height}: найдено строк ${items.size} за ${System.currentTimeMillis() - t0} мс")
+        StLog.add(this, "Кадр ${bmp.width}x${bmp.height}: найдено строк ${items.size} (второй проход: $second) за ${System.currentTimeMillis() - t0} мс")
         return items
     }
 
@@ -362,16 +597,6 @@ class ScreenTranslatorService : Service() {
         }
         StLog.add(this, "Переведено строк: ${out.size} из ${items.size}" + (out.firstOrNull()?.let { " (пример: «${it.text.take(30)}» → «${it.tr?.take(30)}»)" } ?: ""))
         return out
-    }
-
-    private fun sampleBg(bmp: Bitmap, r: Rect): Int {
-        return try {
-            val x = r.left.coerceIn(0, bmp.width - 2); val y = r.top.coerceIn(0, bmp.height - 2)
-            val w = r.width().coerceIn(1, bmp.width - x); val h = r.height().coerceIn(1, bmp.height - y)
-            val one = Bitmap.createScaledBitmap(Bitmap.createBitmap(bmp, x, y, w, h), 1, 1, true)
-            val px = one.getPixel(0, 0)
-            Color.rgb(Color.red(px), Color.green(px), Color.blue(px))
-        } catch (e: Exception) { Color.WHITE }
     }
 
     // ---- translation of one line: the built-in offline translator (ML Kit, ~59 languages) first, Google online as a reserve ----

@@ -49,7 +49,8 @@ import com.googlecode.tesseract.android.TessBaseAPI
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-class OcrItem(val rect: Rect, val text: String, var tr: String?, val bg: Int, val fg: Int)
+/** em — оценка размера шрифта оригинала в пикселях (0 — неизвестно); conf — уверенность распознавания. */
+class OcrItem(val rect: Rect, val text: String, var tr: String?, val bg: Int, val fg: Int, val em: Float = 0f, val conf: Float = 100f)
 
 /** Плавающая кнопка 📷: по нажатию распознаёт весь текст на экране, рисует поверх него (на тех же местах) оригинал или перевод. Нажатие на строку копирует её. */
 class OverlayOcrService : Service() {
@@ -311,37 +312,95 @@ class OverlayOcrService : Service() {
     }
 }
 
-/** Рисует найденные строки на тех же местах, где они были на экране. Нажатие на строку - копирование. */
-class ResultView(ctx: Context, private val items: List<OcrItem>, private val useTr: () -> Boolean) : View(ctx) {
+/**
+ * Рисует найденные строки на тех же местах, где они были на экране: тот же размер шрифта, цвет текста и фона.
+ * Перевод длиннее оригинала занимает свободное место справа в той же строке, потом слегка сжимается, и только потом уменьшается.
+ * Нажатие на строку - копирование. setItems меняет строки на месте, без пересоздания окна - поэтому ничего не мигает.
+ */
+class ResultView(ctx: Context, items0: List<OcrItem>, private val useTr: () -> Boolean) : View(ctx) {
     var onCopy: (String) -> Unit = {}
+    private var items: List<OcrItem> = items0
+    private var limits = IntArray(0)
     private val bgPaint = Paint()
     private val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val border = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 2f; color = Color.argb(160, 43, 108, 255) }
 
     private fun shown(i: OcrItem) = if (useTr()) (i.tr ?: i.text) else i.text
 
-    override fun onDraw(c: Canvas) {
-        for (i in items) {
-            val r = Rect(i.rect); r.inset(-2, -2)
-            bgPaint.color = i.bg
-            c.drawRect(r, bgPaint)
-            c.drawRect(r, border)
-            val text = shown(i)
-            tp.color = i.fg
-            var size = r.height() * 0.8f
-            val min = 9f * resources.displayMetrics.scaledDensity
-            lateinit var layout: StaticLayout
-            while (true) {
-                tp.textSize = size
-                layout = StaticLayout.Builder.obtain(text, 0, text.length, tp, r.width().coerceAtLeast(10))
-                    .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(false).build()
-                if (layout.height <= r.height() || size <= min) break
-                size -= 1f
+    fun setItems(list: List<OcrItem>) {
+        items = list
+        limits = IntArray(0)
+        invalidate()
+    }
+
+    /** Правая граница, до которой можно растянуть строку: до ближайшей соседней строки справа или до края экрана. */
+    private fun computeLimits() {
+        val n = items.size
+        val out = IntArray(n)
+        for (a in 0 until n) {
+            val ra = items[a].rect
+            var lim = width - 4
+            for (b in 0 until n) {
+                if (a == b) continue
+                val rb = items[b].rect
+                val ov = minOf(ra.bottom, rb.bottom) - maxOf(ra.top, rb.top)
+                if (ov >= 0.4f * minOf(ra.height(), rb.height()) && rb.left >= ra.right - 2 && rb.left - 4 < lim) lim = rb.left - 4
             }
-            c.save()
-            c.translate(r.left.toFloat(), r.top.toFloat() + ((r.height() - layout.height) / 2f).coerceAtLeast(0f))
-            layout.draw(c)
-            c.restore()
+            out[a] = maxOf(lim, ra.right)
+        }
+        limits = out
+    }
+
+    override fun onDraw(c: Canvas) {
+        val list = items
+        if (list.isEmpty()) return
+        if (limits.size != list.size) computeLimits()
+        val translated = useTr()
+        for ((idx, i) in list.withIndex()) {
+            val r = i.rect
+            val pad = maxOf(2, r.height() / 8)
+            val text = shown(i)
+            val em = if (i.em > 0f) i.em else r.height() * 0.8f
+            tp.color = i.fg
+            tp.textScaleX = 1f
+            var size = em
+            tp.textSize = size
+            val availW = (limits[idx] - r.left).coerceAtLeast(r.width()) - 2 * pad
+            var tw = tp.measureText(text)
+            var lines: StaticLayout? = null
+            if (tw > availW) {
+                var sx = 1f
+                while (sx > 0.8f && tw * sx > availW) sx -= 0.05f           // сначала немного сжимаем буквы по ширине
+                tp.textScaleX = sx
+                tw = tp.measureText(text)
+                if (tw > availW) {
+                    var k = 1f
+                    while (k > 0.66f && tw > availW) { k -= 0.04f; tp.textSize = em * k; tw = tp.measureText(text) }
+                    if (tw > availW) {                                      // совсем длинный перевод: два-три строки того же шрифта
+                        tp.textScaleX = 1f
+                        tp.textSize = em * 0.85f
+                        lines = StaticLayout.Builder.obtain(text, 0, text.length, tp, availW.coerceAtLeast(10))
+                            .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(false).build()
+                    }
+                }
+            }
+            val centered = Math.abs(r.centerX() - width / 2) < width * 0.04f && r.width() < width * 0.9f
+            val boxW = if (lines != null) availW else tw.toInt().coerceAtLeast(r.width() - 2 * pad)
+            val boxH = if (lines != null) maxOf(lines.height, r.height()) else r.height()
+            val left = if (centered) r.centerX() - boxW / 2 else r.left
+            val bgRect = Rect(left - pad, r.top - pad / 2, left + boxW + pad, r.top + boxH + pad / 2)
+            bgRect.union(Rect(r.left - pad, r.top - pad / 2, r.right + pad, r.bottom + pad / 2))
+            bgPaint.color = i.bg
+            c.drawRect(bgRect, bgPaint)
+            if (!translated) c.drawRect(bgRect, border)
+            if (lines != null) {
+                c.save(); c.translate(left.toFloat(), r.top.toFloat()); lines.draw(c); c.restore()
+            } else {
+                val fm = tp.fontMetrics
+                val base = r.exactCenterY() - (fm.ascent + fm.descent) / 2f
+                val x = if (centered) r.exactCenterX() - tw / 2f else r.left.toFloat()
+                c.drawText(text, x, base, tp)
+            }
         }
     }
 
