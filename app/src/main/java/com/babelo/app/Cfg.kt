@@ -10,6 +10,7 @@ object Cfg {
     fun atmosphere(c: Context) = p(c).getBoolean("atmosphere", false)          // звуки видео звучат, пока никто не говорит
     fun pauseSpeech(c: Context) = p(c).getBoolean("pause_speech", false)     // пауза видео, пока фраза не договорит
     fun speedHint(c: Context) = p(c).getBoolean("speed_hint", true)          // подсказка «не успевает озвучивать»
+    @Volatile var speedBoost = 1f                                    // временное ускорение речи, пока накопилась очередь фраз
     fun speedPct(c: Context) = p(c).getInt("speed_pct", 100)          // dubbing speed, %
     fun offline(c: Context) = p(c).getBoolean("offline", false)       // по умолчанию онлайн: ничего скачивать не нужно
     fun whisper(c: Context) = p(c).getString("whisper", "small") ?: "small"

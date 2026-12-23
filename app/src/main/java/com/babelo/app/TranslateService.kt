@@ -192,16 +192,24 @@ class TranslateService : Service() {
             }
 
             // ---- speaker: speaks translations one after another while the next phrase is already being recognised ----
-            class Say(val text: String, val orig: String, val t: Long)
+            class Say(val text: String, val orig: String, val t: Long, val direct: Boolean = true)
             val speakQ = Channel<Say>(Channel.UNLIMITED); val speakPending = AtomicInteger(0)
             val speaker = launch {
                 for (s in speakQ) {
                     try {
-                        if (System.currentTimeMillis() - s.t > 20000) { st[8]++; continue }
+                        if (System.currentTimeMillis() - s.t > 45000) { st[8]++; continue }          // совсем старые фразы пропускаем, остальные говорим все
+                        Cfg.speedBoost = when { speakPending.get() >= 4 -> 1.5f; speakPending.get() >= 3 -> 1.3f; speakPending.get() >= 2 -> 1.15f; else -> 1f }   // очередь копится — говорим быстрее, чтобы успеть
                         if (Cfg.dubChannel(this@TranslateService) == 0) gate = true
                         Duck.apply(this@TranslateService)
                         SubtitleOverlay.showSub(this@TranslateService, s.orig, s.text, "tr")
-                        Engines.speakSystem(this@TranslateService, s.text, targetLang)
+                        if (s.direct) Engines.speakSystem(this@TranslateService, s.text, targetLang)
+                        else supervisorScope {                                            // голос Piper: следующая фраза распознаётся, пока эта звучит
+                            val q = Channel<Audio>(2)
+                            val prod = async { try { for (c in chunks(s.text)) if (c.any { it.isLetter() }) q.send(tts.synth(c, targetLang)) } finally { q.close() } }
+                            val first = q.receiveCatching().getOrNull()
+                            if (first != null) { dub.write(first); for (a in q) dub.write(a); dub.finish() }
+                            prod.await()
+                        }
                         st[3]++; saveStats()
                     } catch (e: CancellationException) { throw e
                     } catch (t: Throwable) { st[4]++; lastError(t); saveStats()
@@ -244,7 +252,7 @@ class TranslateService : Service() {
             suspend fun process(ph: Phrase) {
                 if (ph.prep) { try { prepare(ph) } finally { pending.decrementAndGet() }; return }
                 if (phase != PH_OFF) return                                      // synchronous mode owns the sound
-                if (System.currentTimeMillis() - ph.t > 25000) { st[8]++; saveStats("(фраза устарела, пропущена)"); return }
+                if (System.currentTimeMillis() - ph.t > 45000) { st[8]++; saveStats("(фраза устарела, пропущена)"); return }
                 // pausing only makes sense for a player we control; radio / live streams / no access -> keep playing
                 val canPause = Cfg.effectiveMode(this@TranslateService) == "interrupted" && player != null && ph.endPos != null
                 var pipelined = false
@@ -272,9 +280,9 @@ class TranslateService : Service() {
 
                     val direct = Engines.isSystemVoice(this@TranslateService, targetLang)
                     val replay = canPause && seekableRef && ph.startPos != null && ph.endPos != null
-                    if (!canPause && direct) {                                   // speed: the next phrase is recognised while this one is spoken
+                    if (!canPause) {                                             // speed: the next phrase is recognised while this one is spoken
                         pipelined = true
-                        speakPending.incrementAndGet(); speakQ.trySend(Say(trc, text, System.currentTimeMillis()))
+                        speakPending.incrementAndGet(); speakQ.trySend(Say(trc, text, System.currentTimeMillis(), direct))
                         return
                     }
                     // media channel: our dubbing would be captured too -> ignore sound meanwhile;

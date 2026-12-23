@@ -34,7 +34,7 @@ object Engines {
     @Synchronized fun initTts(ctx: Context) {
         if (ttsObj != null) return
         val app = ctx.applicationContext
-        piper = SherpaTts(File(ModelStore.root(app), "espeak-ng-data"), { Cfg.speedPct(app) / 100f }) { l -> ModelStore.voiceDir(app, l) }
+        piper = SherpaTts(File(ModelStore.root(app), "espeak-ng-data"), { Cfg.speedPct(app) / 100f * Cfg.speedBoost }) { l -> ModelStore.voiceDir(app, l) }
         sys = SystemTtsEngine(app)
         ttsObj = RouterTts(app, piper!!, sys!!); tts = ttsObj!!
     }
