@@ -12,7 +12,7 @@ object Icons {
         "🕘" to "history", "⚡" to "star", "🩺" to "info", "ℹ" to "info", "✖" to "close", "✕" to "close", "✗" to "close", "✔" to "check", "✓" to "check", "✅" to "check",
         "▶" to "play", "⏯" to "play", "⏸" to "pause", "■" to "stop", "⏹" to "stop", "●" to "record", "➕" to "docadd", "💾" to "doc", "🆕" to "docadd",
         "🗑" to "broom", "🧹" to "broom", "📂" to "folder", "📁" to "folder", "⛶" to "expand", "🎯" to "expand", "📸" to "expand",
-        "🔊" to "volume", "🔇" to "volume", "🗣" to "volume", "🎙" to "mic", "🎤" to "mic", "🎧" to "speaker", "🌐" to "globe", "❓" to "help", "🎓" to "info")
+        "🔊" to "volume", "🔇" to "volume", "🗣" to "volume", "🎙" to "mic", "🎤" to "mic", "🎧" to "speaker", "🌐" to "globe", "❓" to "help", "🎓" to "cap")
 
     /** ("⚙ Настройки") -> ("gear", "Настройки"); без значка -> null. */
     fun split(t: String): Pair<String, String>? {

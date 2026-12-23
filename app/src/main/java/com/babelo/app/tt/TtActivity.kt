@@ -166,7 +166,7 @@ class TtActivity : Activity() {
 
     // ---------------------------------------------------------------- интерфейс
     /** Значки из набора пользователя вместо символов: те же, что в Talking Translator на Windows. */
-    private val ttIcons = mapOf("⧉" to "doc", "✎" to "docadd", "★" to "star", "🕘" to "history", "🎓" to "info", "🎙" to "mic",
+    private val ttIcons = mapOf("⧉" to "doc", "✎" to "docadd", "★" to "star", "🕘" to "history", "🎓" to "cap", "🎙" to "mic",
         "⚙" to "gear", "⇄" to "refresh", "🔊" to "volume", "✕" to "broom")
 
     private fun iconView(label: String, w: Int, h: Int, pad: Int): View? {
