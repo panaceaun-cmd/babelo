@@ -16,7 +16,7 @@ object ModeButton {
     private val h = Handler(Looper.getMainLooper())
     private var v: TextView? = null
 
-    private fun title(c: Context) = "Режим перевода: " + (if (Cfg.mode(c) == "interrupted") "Прерывистый" else "Непрерывный") + "  ⇄"
+    private fun title(c: Context) = "Режим перевода: " + (if (Cfg.mode(c) == "interrupted") "Прерывистый" else if (Cfg.muteOrig(c)) "Непрерывный, без оригинала" else "Непрерывный") + "  ⇄"
 
     fun show(c: Context) = h.post {
         if (v != null) return@post
@@ -26,10 +26,17 @@ object ModeButton {
             gravity = Gravity.CENTER; setPadding(36, 18, 36, 18)
             background = GradientDrawable().apply { setColor(Color.argb(225, 31, 107, 58)); cornerRadius = 60f; setStroke(3, Color.WHITE) }
             setOnClickListener {
-                val next = if (Cfg.mode(ctx) == "interrupted") "continuous" else "interrupted"
-                Cfg.p(ctx).edit().putString("mode", next).apply()
+                // по кругу: непрерывный → непрерывный без оригинала → прерывистый → непрерывный
+                val sp = Cfg.p(ctx)
+                val cur = if (Cfg.mode(ctx) == "interrupted") 2 else if (Cfg.muteOrig(ctx)) 1 else 0
+                val next = (cur + 1) % 3
+                sp.edit().putString("mode", if (next == 2) "interrupted" else "continuous").putBoolean("mute_orig", next == 1).commit()
+                if (next == 1) Duck.apply(ctx) else Duck.restore(ctx)
                 text = title(ctx)
-                Toast.makeText(ctx, "Режим перевода: " + (if (next == "interrupted") "прерывистый (оригинал, потом отрывок с переводом)" else "непрерывный (подгрузка, потом только перевод)"), Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, when (next) {
+                    1 -> "Непрерывный без оригинала: звук оригинала выключен, слышен только перевод"
+                    2 -> "Прерывистый: оригинал, потом отрывок с переводом"
+                    else -> "Непрерывный: подгрузка, потом только перевод (оригинал приглушается)" }, Toast.LENGTH_SHORT).show()
             }
         }
         val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,

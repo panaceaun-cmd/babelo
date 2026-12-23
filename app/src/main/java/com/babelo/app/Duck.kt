@@ -13,7 +13,7 @@ object Duck {
         val ch = Cfg.dubChannel(ctx)
         if (ch == 0) return                                   // media channel: same stream as the original, cannot be separated
         val am = ctx.getSystemService(AudioManager::class.java); val sp = Cfg.p(ctx)
-        if (ch == 1 && Route.isBt(Route.best(ctx))) {         // Bluetooth-гарнитура: громкость у A2DP одна на все потоки, поэтому «выключить оригинал громкостью» нельзя —
+        if (ch == 1 && Route.isBt(Route.best(ctx)) && !Cfg.muteOrig(ctx)) {         // Bluetooth-гарнитура: громкость у A2DP одна на все потоки, поэтому «выключить оригинал громкостью» нельзя —
             duckFocus(ctx, am)                                // перевод идёт в гарнитуру как обычный звук, а плееры (YouTube, TikTok) просим приглушить оригинал
             return
         }
@@ -26,7 +26,7 @@ object Duck {
             val max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
             runCatching { am.setStreamVolume(AudioManager.STREAM_ALARM, max, 0) }   // level of the translation is set by gain (dub_vol %), the side buttons change it
         }
-        if (Route.isBt(Route.best(ctx))) {                    // Bluetooth: the translation is on the call channel of the headset
+        if (ch == 2 && Route.isBt(Route.best(ctx))) {         // Bluetooth: the translation is on the call channel of the headset
             if (!sp.contains("saved_call")) sp.edit().putInt("saved_call", am.getStreamVolume(AudioManager.STREAM_VOICE_CALL)).commit()
             runCatching { am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL), 0) }
         }

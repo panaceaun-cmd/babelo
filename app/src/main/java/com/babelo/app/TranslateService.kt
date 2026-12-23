@@ -74,6 +74,8 @@ class TranslateService : Service() {
     private class Phrase(val pcm: ShortArray, val startPos: Long?, val endPos: Long?, val t: Long, val prep: Boolean)
     // counters: 0 heard, 1 recognised, 2 translated, 3 spoken, 4 errors, 5 empty, 6 same language, 7 junk/unsupported, 8 stale
     private val st = IntArray(9)
+    private val tm = LongArray(6)                    // суммы и счётчики времени: 0/1 распознавание, 2/3 перевод, 4/5 озвучка (мс)
+    private suspend fun <T> timed(i: Int, f: suspend () -> T): T { val t0 = System.currentTimeMillis(); try { return f() } finally { tm[i] += System.currentTimeMillis() - t0; tm[i + 1]++ } }
 
     private fun pauseVid(p: MediaController?) { MediaBridge.pause(this, p); paused = true }
     private fun playVid(p: MediaController?) { MediaBridge.play(this, p); paused = false }
@@ -81,7 +83,7 @@ class TranslateService : Service() {
     private fun saveStats(last: String? = null) {
         val e = getSharedPreferences("b", MODE_PRIVATE).edit().putString("stats",
             "услышано ${st[0]}, распознано ${st[1]}, переведено ${st[2]}, озвучено ${st[3]}; пропущено: пусто ${st[5]}, " +
-            "тот же язык ${st[6]}, мусор/язык ${st[7]}, устарело ${st[8]}; ошибок ${st[4]}")
+            "тот же язык ${st[6]}, мусор/язык ${st[7]}, устарело ${st[8]}; ошибок ${st[4]}\nсреднее время, мс: распознавание ${if (tm[1] > 0) tm[0] / tm[1] else 0}, перевод ${if (tm[3] > 0) tm[2] / tm[3] else 0}, озвучка ${if (tm[5] > 0) tm[4] / tm[5] else 0}")
         last?.let { e.putString("last_phrase", it) }
         e.apply()
     }
@@ -105,7 +107,7 @@ class TranslateService : Service() {
     private fun updateNotif(text: String) =
         runCatching { getSystemService(NotificationManager::class.java).notify(1, notif(text)) }
 
-    private fun restoreVolume() { Duck.restore(this) }
+    private fun restoreVolume() { if (!Cfg.muteOrig(this)) Duck.restore(this) }      // режим «без оригинала»: оригинал молчит всё время перевода, громкость возвращается только в конце
 
     /** Fatal error only (capture dead etc.): remember it, tell the user, switch translation off — and RESUME the video. */
     private fun fail(t: Throwable) {
@@ -154,6 +156,7 @@ class TranslateService : Service() {
         SubtitleOverlay.enabled = true
         SubtitleOverlay.show(this, "Super Translation Panacea: перевод включён", 2500)
         ModeButton.show(this)
+        if (Cfg.muteOrig(this)) Duck.apply(this)                         // режим «без оригинала»: оригинал молчит с самого начала
         // our own AudioTrack is excluded from capture (no feedback loop); gate handles the phone's own speech engine
         val cfg = AudioPlaybackCaptureConfiguration.Builder(projection!!)
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
@@ -197,12 +200,12 @@ class TranslateService : Service() {
             val speaker = launch {
                 for (s in speakQ) {
                     try {
-                        if (System.currentTimeMillis() - s.t > 45000) { st[8]++; continue }          // совсем старые фразы пропускаем, остальные говорим все
+                        if (System.currentTimeMillis() - s.t > 25000) { st[8]++; continue }          // совсем старые фразы пропускаем, остальные говорим все
                         Cfg.speedBoost = when { speakPending.get() >= 4 -> 1.5f; speakPending.get() >= 3 -> 1.3f; speakPending.get() >= 2 -> 1.15f; else -> 1f }   // очередь копится — говорим быстрее, чтобы успеть
                         if (Cfg.dubChannel(this@TranslateService) == 0) gate = true
                         Duck.apply(this@TranslateService)
                         SubtitleOverlay.showSub(this@TranslateService, s.orig, s.text, "tr")
-                        if (s.direct) Engines.speakSystem(this@TranslateService, s.text, targetLang)
+                        if (s.direct) timed(4) { Engines.speakSystem(this@TranslateService, s.text, targetLang) }
                         else supervisorScope {                                            // голос Piper: следующая фраза распознаётся, пока эта звучит
                             val q = Channel<Audio>(2)
                             val prod = async { try { for (c in chunks(s.text)) if (c.any { it.isLetter() }) q.send(tts.synth(c, targetLang)) } finally { q.close() } }
@@ -228,7 +231,7 @@ class TranslateService : Service() {
             suspend fun prepare(ph: Phrase) {
                 try {
                     if (!loaded) { eng.await(); loaded = true }
-                    val (rawText, detected) = stt.transcribe(ph.pcm, RATE, sourceLang); val text = stripNoise(rawText)
+                    val (rawText, detected) = timed(0) { stt.transcribe(ph.pcm, RATE, sourceLang) }; val text = stripNoise(rawText)
                     val secs = ph.pcm.size / RATE.toFloat()
                     val from = smoothLang(detected, secs)
                     when {
@@ -237,7 +240,7 @@ class TranslateService : Service() {
                         text.length > secs * 25 + 40 || !mlKitSupports(from) -> { st[7]++; return }
                     }
                     st[1]++
-                    val tr = withTimeoutOrNull(15000) { translator.translate(text, from, targetLang) }
+                    val tr = timed(2) { withTimeoutOrNull(15000) { translator.translate(text, from, targetLang) } }
                         ?: throw IllegalStateException("перевод не ответил: нужен языковой пакет «$from» (интернет один раз)")
                     val trc = cleanTts(if (tr.length > 500) tr.take(500) else tr)
                     if (trc.none { it.isLetter() }) { st[7]++; return }
@@ -252,7 +255,7 @@ class TranslateService : Service() {
             suspend fun process(ph: Phrase) {
                 if (ph.prep) { try { prepare(ph) } finally { pending.decrementAndGet() }; return }
                 if (phase != PH_OFF) return                                      // synchronous mode owns the sound
-                if (System.currentTimeMillis() - ph.t > 45000) { st[8]++; saveStats("(фраза устарела, пропущена)"); return }
+                if (System.currentTimeMillis() - ph.t > (if (Cfg.effectiveMode(this@TranslateService) == "interrupted") 45000 else 20000)) { st[8]++; saveStats("(фраза устарела, пропущена)"); return }
                 // pausing only makes sense for a player we control; radio / live streams / no access -> keep playing
                 val canPause = Cfg.effectiveMode(this@TranslateService) == "interrupted" && player != null && ph.endPos != null
                 var pipelined = false
@@ -260,7 +263,7 @@ class TranslateService : Service() {
                 try {
                     if (!loaded) { SubtitleOverlay.show(this@TranslateService, "⏳ Подождите: загружаю модели распознавания и перевода (первый раз — до минуты). Скоро начнётся перевод"); eng.await(); SubtitleOverlay.show(this@TranslateService, "✅ Модели загружены — перевод начинается", 2500); loaded = true }
                     if (canPause) pauseVid(player)
-                    val (rawText, detected) = stt.transcribe(ph.pcm, RATE, sourceLang); val text = stripNoise(rawText)
+                    val (rawText, detected) = timed(0) { stt.transcribe(ph.pcm, RATE, sourceLang) }; val text = stripNoise(rawText)
                     val secs = ph.pcm.size / RATE.toFloat()
                     val from = smoothLang(detected, secs)
                     when {
@@ -272,7 +275,7 @@ class TranslateService : Service() {
                     }
                     st[1]++
                     SubtitleOverlay.show(this@TranslateService, "⏳ перевод…")
-                    val tr = withTimeoutOrNull(15000) { translator.translate(text, from, targetLang) }
+                    val tr = timed(2) { withTimeoutOrNull(15000) { translator.translate(text, from, targetLang) } }
                         ?: throw IllegalStateException("перевод не ответил: нужен языковой пакет «$from» (интернет один раз)")
                     val trc = cleanTts(if (tr.length > 500) tr.take(500) else tr)
                     if (trc.none { it.isLetter() }) { st[7]++; saveStats("[$from] ${text.take(40)} — перевод без слов, пропуск"); return }
@@ -384,7 +387,7 @@ class TranslateService : Service() {
                     if (queue.trySend(Phrase(pcm, startPos, MediaBridge.position(player), System.currentTimeMillis(), prep)).isSuccess && prep)
                         pending.incrementAndGet()
                 }
-            } finally { modeWatch.cancel(); speaker.cancel(); consumer.cancel(); dub.release(); restoreVolume(); runCatching { rec.stop(); rec.release() } }
+            } finally { modeWatch.cancel(); speaker.cancel(); consumer.cancel(); dub.release(); Duck.restore(this@TranslateService); runCatching { rec.stop(); rec.release() } }
         }
     }
 

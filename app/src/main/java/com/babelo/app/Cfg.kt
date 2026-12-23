@@ -27,6 +27,8 @@ object Cfg {
     // режима «Обычный» больше нет: только continuous (непрерывный) или interrupted (прерывистый); старое значение — непрерывный
     fun mode(c: Context): String = if (p(c).getString("mode", "continuous") == "interrupted") "interrupted" else "continuous"
     /** true — этот сеанс идёт «вживую»: видео из приложения без ссылки (TikTok и т. п.) переводится по звуку, без перемотки и своего окна. */
+    /** «Непрерывный без оригинала»: звук оригинала выключен на всё время перевода. */
+    fun muteOrig(c: Context) = p(c).getBoolean("mute_orig", false)
     @Volatile var liveSession = false
     fun effectiveMode(c: Context): String = if (liveSession) "live" else mode(c)
     fun pauseS(c: Context) = p(c).getInt("pause_s", 2)                    // interrupted: pause between phrase and translation, s

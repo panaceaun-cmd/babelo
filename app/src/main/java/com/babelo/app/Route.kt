@@ -29,7 +29,7 @@ object Route {
      *  с гарнитурой «связь» заменяется на «будильник», а звук направляется в гарнитуру (setPreferredDevice). */
     fun usage(ctx: Context): Int = usageFor(ctx, Cfg.dubChannel(ctx))
     fun usageFor(ctx: Context, ch: Int): Int = when (ch) {
-        1 -> if (isBt(best(ctx))) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_ALARM   // Bluetooth: прямо в гарнитуру (A2DP) — слышно всегда; оригинал приглушается фокусом звука
+        1 -> if (isBt(best(ctx)) && !Cfg.muteOrig(ctx)) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_ALARM   // Bluetooth: прямо в гарнитуру (A2DP) — слышно всегда; оригинал приглушается фокусом звука
         2 -> if (best(ctx) != null && !isBt(best(ctx))) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_VOICE_COMMUNICATION
         else -> AudioAttributes.USAGE_MEDIA
     }
