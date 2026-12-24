@@ -23,7 +23,7 @@ object ModeButton {
     private var mode: Button? = null
     @Volatile private var dismissed = false
 
-    private fun title(c: Context) = "Режим перевода: " + (if (Cfg.mode(c) == "interrupted") "Прерывистый" else if (Cfg.muteOrig(c)) "Непрерывный, без оригинала" else "Непрерывный") + "  ⇄"
+    private fun title(c: Context) = "Режим: " + (if (Cfg.mode(c) == "interrupted") "Прерывистый" else if (Cfg.muteOrig(c)) "без оригинала" else "Непрерывный") + "  ⇄"
 
     /** LinearLayout, который сам забирает движение пальца (после небольшого порога) и двигает окно, а короткие нажатия отдаёт кнопкам. */
     private class DragPanel(c: Context, val onDrag: (Int, Int) -> Unit, val onDrop: () -> Unit) : LinearLayout(c) {
@@ -57,7 +57,8 @@ object ModeButton {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = Cfg.p(ctx).getInt("ctl_x", dp(8)); y = Cfg.p(ctx).getInt("ctl_y", dp(48))      // по умолчанию — левый верхний угол
+            alpha = 0.92f
+            x = Cfg.p(ctx).getInt("ctl_x", dp(8)); y = Cfg.p(ctx).getInt("ctl_y", dp(30))      // по умолчанию — левый верхний угол
         }
         val panel = DragPanel(ctx, { mx, my ->
             val dm = ctx.resources.displayMetrics
@@ -66,16 +67,19 @@ object ModeButton {
             v?.let { runCatching { wm.updateViewLayout(it, p) } }
         }, { Cfg.p(ctx).edit().putInt("ctl_x", p.x).putInt("ctl_y", p.y).apply() }).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.argb(200, 0, 0, 0)); setPadding(dp(4), dp(4), dp(4), dp(4))
+            setBackgroundColor(Color.argb(140, 0, 0, 0)); setPadding(dp(2), dp(2), dp(2), dp(2))
         }
+        // компактные «таблетки» без крупных значков: панель маленькая и не закрывает видео
         fun pill(t: String, style: Int, w: Int, f: () -> Unit) = Button(ctx).apply {
-            text = t; isAllCaps = false; textSize = 13f; setOnClickListener { f() }; Pill.style(this, style)
-            minHeight = dp(40); minimumHeight = dp(40); setPadding(dp(12), dp(4), dp(12), dp(4))
-            layoutParams = LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
+            text = t; isAllCaps = false; textSize = 12f; setOnClickListener { f() }
+            background = Pill.drawable(d, style); setTextColor(Color.WHITE); typeface = android.graphics.Typeface.DEFAULT_BOLD
+            stateListAnimator = null; minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
+            setPadding(dp(10), dp(3), dp(10), dp(3))
+            layoutParams = LinearLayout.LayoutParams(w, dp(32)).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
         }
         val row1 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         row1.addView(pill("⠿", 2, ViewGroup.LayoutParams.WRAP_CONTENT) {})                         // ручка (тянуть можно и за любую кнопку)
-        row1.addView(pill("▶ Начать перевод", 1, ViewGroup.LayoutParams.WRAP_CONTENT) {
+        row1.addView(pill("▶ Начать", 1, ViewGroup.LayoutParams.WRAP_CONTENT) {
             // как «Начать перевод» в меню; если перевод уже идёт — заново для того видео, что открыто сейчас
             if (TranslateService.running) { Toggle.stopNow(ctx); h.postDelayed({ Toggle.begin(ctx) }, 1500) } else Toggle.begin(ctx)
         })
