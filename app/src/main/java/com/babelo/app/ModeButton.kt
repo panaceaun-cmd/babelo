@@ -79,7 +79,7 @@ object ModeButton {
         }
         val row1 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         row1.addView(pill("⠿", 2, ViewGroup.LayoutParams.WRAP_CONTENT) {})                         // ручка (тянуть можно и за любую кнопку)
-        row1.addView(pill("▶ Начать", 1, ViewGroup.LayoutParams.WRAP_CONTENT) {
+        row1.addView(pill("▶ Начать перевод", 1, ViewGroup.LayoutParams.WRAP_CONTENT) {
             // как «Начать перевод» в меню; если перевод уже идёт — заново для того видео, что открыто сейчас
             if (TranslateService.running) { Toggle.stopNow(ctx); h.postDelayed({ Toggle.begin(ctx) }, 1500) } else Toggle.begin(ctx)
         })
