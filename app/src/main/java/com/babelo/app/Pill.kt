@@ -18,6 +18,34 @@ object Pill {
         intArrayOf(0xFF465FC8.toInt(), 0xFF12206E.toInt(), 0xFF0A144B.toInt()),   // тёмно-синий
     )
     const val NAVY = 5
+    // яркие кнопки меню настроек (верх, низ, контур)
+    private val vivid = listOf(
+        intArrayOf(0xFF4DA3FF.toInt(), 0xFF1769FF.toInt(), 0xFF0B3FB8.toInt()),   // синий
+        intArrayOf(0xFF5CF07A.toInt(), 0xFF00B247.toInt(), 0xFF007A2F.toInt()),   // зелёный
+        intArrayOf(0xFFFFCB3D.toInt(), 0xFFFF7A00.toInt(), 0xFFB85400.toInt()),   // оранжевый
+        intArrayOf(0xFFC27AFF.toInt(), 0xFF8A2BFF.toInt(), 0xFF5A14B8.toInt()),   // фиолетовый
+        intArrayOf(0xFFFF6F8E.toInt(), 0xFFE5002B.toInt(), 0xFF9E0020.toInt()),   // красный
+        intArrayOf(0xFF39D4F2.toInt(), 0xFF008FB8.toInt(), 0xFF005F7A.toInt()),   // бирюзовый
+    )
+
+    /** Яркая кнопка с белым текстом и тенью текста — хорошо читается на любом фоне. */
+    fun styleVivid(b: Button, idx: Int) {
+        val d = b.resources.displayMetrics.density
+        val c = vivid[idx % vivid.size]
+        b.background = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), shape(intArrayOf(c[1], c[2], c[2]), d, false))
+            addState(intArrayOf(), shape(c, d, false))
+        }
+        b.setTextColor(Color.WHITE)
+        b.setShadowLayer(3f * d, 0f, 1f * d, 0xCC000000.toInt())
+        b.isAllCaps = false
+        b.typeface = Typeface.DEFAULT_BOLD
+        b.textSize = 15f
+        b.stateListAnimator = null
+        b.minHeight = (48 * d).toInt()
+        b.setPadding((18 * d).toInt(), (8 * d).toInt(), (18 * d).toInt(), (8 * d).toInt())
+        Icons.attach(b)
+    }
 
     private fun shape(c: IntArray, d: Float, dark: Boolean): GradientDrawable {
         val top = if (dark) c[1] else c[0]

@@ -257,12 +257,7 @@ class TtActivity : Activity() {
         topTv = TextView(this).apply {
             textSize = 22f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; text = "Собеседник…"
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-            setOnClickListener { editText(false) }                       // нажмите на текст — исправить вручную
-        }
-        val topRow = LinearLayout(this).apply {
-            gravity = Gravity.END
-            addView(icon("⧉", Color.WHITE) { copy(topText) })
-            addView(icon("✎", Color.WHITE) { editText(false) })
+            setOnClickListener { inlineEdit(false) }                      // нажмите на текст — правка прямо на месте
         }
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
@@ -272,9 +267,9 @@ class TtActivity : Activity() {
                 gravity = Gravity.CENTER
                 addView(circle("🔊", LIGHT, 60) { speak(topText, dst()) })
                 addView(micTop)
-                addView(View(this@TtActivity).apply { layoutParams = LinearLayout.LayoutParams(dp(60 + 24), 1) })
+                addView(circle("⧉", LIGHT, 60) { copy(topText) })           // копировать - справа от микрофона
             })
-            addView(topTv); addView(topRow)
+            addView(topTv)
         }
 
         // нижняя половина
@@ -285,19 +280,18 @@ class TtActivity : Activity() {
                 setPadding(dp(14), 0, dp(14), 0)
                 setOnClickListener { com.babelo.app.Launcher.show(applicationContext); finish() }
             })
-            addView(icon("★", TEAL) { fav() }); addView(spacer())
-            addView(icon("⧉", TEAL) { copy(botText) })
+            addView(spacer())
             addView(icon("🕘", TEAL) { showHist(false) })
-            addView(icon("✎", TEAL) { editText(true) })
             addView(icon("🎓", TEAL) { showLecture() })
             addView(icon("🎙", TEAL) { showDictaphone() })
+            addView(icon("✕", TEAL) { clearAll() })                      // метла - в ряду значков
             addView(icon("⚙", TtTheme.sub) { showSettings() })
         }
         botTv = TextView(this).apply {
             textSize = 20f; setTextColor(TtTheme.text); gravity = Gravity.CENTER; text = "Нажмите микрофон"
             setPadding(dp(16), 0, dp(16), 0)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-            setOnClickListener { editText(true) }
+            setOnClickListener { inlineEdit(true) }
         }
         ttsInfo = TextView(this).apply {
             textSize = 12f; setTextColor(TtTheme.sub); gravity = Gravity.CENTER; text = ""
@@ -313,7 +307,7 @@ class TtActivity : Activity() {
             gravity = Gravity.CENTER
             addView(circle("🔊", LIGHT, 60) { speak(botText, src()) })
             addView(micBot)
-            addView(circle("✕", TtTheme.chip2, 60) { clearAll() })
+            addView(circle("⧉", LIGHT, 60) { copy(botText) })              // копировать - справа от микрофона
         }
         spSrc = makeSpinner(0, "lang_src")
         spDst = makeSpinner(1, "lang_dst")
@@ -2396,7 +2390,6 @@ class TtActivity : Activity() {
         val tt = if (prefs.getString("tts", "neural") == "neural") "нейросетевой" else "системный"
         val items = arrayOf(
             "🎓 Непрерывный перевод (лекция)",
-            "★ Избранное",
             "🕘 История",
             "🎨 Оформление (стиль, тёмный режим)",
             "Озвучка: $tt, голоса",
@@ -2411,21 +2404,20 @@ class TtActivity : Activity() {
         XD(this).setTitle("Настройки").pills().setItems(items) { _, i ->
             when (i) {
                 0 -> showLecture()
-                1 -> showHist(true)
-                2 -> showHist(false)
-                3 -> showAppearance()
-                4 -> showVoiceDialog()
-                5 -> showOffline()
-                6 -> { val v = !prefs.getBoolean("offline_only", false); prefs.edit().putBoolean("offline_only", v).apply()
+                1 -> showHist(false)
+                2 -> showAppearance()
+                3 -> showVoiceDialog()
+                4 -> showOffline()
+                5 -> { val v = !prefs.getBoolean("offline_only", false); prefs.edit().putBoolean("offline_only", v).apply()
                        Toast.makeText(this, if (v) "Всегда офлайн: включено" else "Офлайн только без сети", Toast.LENGTH_SHORT).show() }
-                7 -> showWhisperSize()
-                8 -> { prefs.edit().putBoolean("auto", !auto).apply()
+                6 -> showWhisperSize()
+                7 -> { prefs.edit().putBoolean("auto", !auto).apply()
                        Toast.makeText(this, if (!auto) "Автообновление включено" else "Автообновление выключено", Toast.LENGTH_SHORT).show() }
-                9 -> { val v = !prefs.getBoolean("sys", false); prefs.edit().putBoolean("sys", v).apply(); failCount = 0
+                8 -> { val v = !prefs.getBoolean("sys", false); prefs.edit().putBoolean("sys", v).apply(); failCount = 0
                        Toast.makeText(this, if (v) "Системное окно голосового ввода" else "Встроенное распознавание", Toast.LENGTH_LONG).show() }
-                10 -> { wizardSeen.clear(); runSetup() }
-                11 -> checkUpdate(false)
-                12 -> resetSettings()
+                9 -> { wizardSeen.clear(); runSetup() }
+                10 -> checkUpdate(false)
+                11 -> resetSettings()
             }
         }.show()
     }
@@ -2490,6 +2482,58 @@ class TtActivity : Activity() {
     private fun clearAll() {
         topText = ""; botText = ""; topTv.text = "Собеседник…"; botTv.text = "Нажмите микрофон"
         prefs.edit().remove("last_bot").remove("last_top").apply()
+    }
+
+    private var inlineEd: EditText? = null
+
+    /** Нажатие на текст: он становится редактируемым на том же месте. «Готово» на клавиатуре или уход фокуса — сохранить. */
+    private fun inlineEdit(bottom: Boolean) {
+        val tv = if (bottom) botTv else topTv
+        val cur = if (bottom) botText else topText
+        if (cur.isBlank()) { Toast.makeText(this, "Пока нечего исправлять", Toast.LENGTH_SHORT).show(); return }
+        if (inlineEd != null) return
+        val parent = tv.parent as? ViewGroup ?: return
+        val idx = parent.indexOfChild(tv)
+        val isOrig = if (bottom) lastSide == 0 else lastSide == 1
+        val et = EditText(this).apply {
+            setText(cur); setSelection(cur.length); textSize = tv.textSize / resources.displayMetrics.scaledDensity
+            setTextColor(tv.currentTextColor); gravity = tv.gravity; setPadding(tv.paddingLeft, tv.paddingTop, tv.paddingRight, tv.paddingBottom)
+            background = GradientDrawable().apply { setColor(0x33FFFFFF); cornerRadius = dp(10).toFloat(); setStroke(dp(2), TtTheme.main) }
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+            setHorizontallyScrolling(false); maxLines = 8
+            layoutParams = tv.layoutParams
+        }
+        var done = false
+        fun finish(commit: Boolean) {
+            if (done) return; done = true
+            val nt = et.text.toString().trim()
+            val i2 = parent.indexOfChild(et)
+            if (i2 >= 0) { parent.removeViewAt(i2); parent.addView(tv, i2) }
+            inlineEd = null
+            (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(et.windowToken, 0)
+            if (!commit || nt.isEmpty() || nt == cur) return
+            if (bottom) { botText = nt; botTv.text = nt } else { topText = nt; topTv.text = nt }
+            saveEdited()
+            if (isOrig) {                                                  // исправленный оригинал переводим заново на другую сторону
+                val (from, to) = if (bottom) src() to dst() else dst() to src()
+                val oppTv = if (bottom) topTv else botTv
+                oppTv.text = "Перевожу…"
+                thread {
+                    val r = try { translateBlocking(nt, from, to) } catch (e: Exception) { null }
+                    runOnUiThread {
+                        if (r.isNullOrBlank()) { Toast.makeText(this, "Не удалось перевести заново (нет сети или модели)", Toast.LENGTH_LONG).show(); oppTv.text = if (bottom) topText else botText }
+                        else { if (bottom) { topText = r; topTv.text = r } else { botText = r; botTv.text = r }; saveEdited(); speak(r, to) }
+                    }
+                }
+            }
+        }
+        et.setOnEditorActionListener { _, a, _ -> if (a == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) { finish(true); true } else false }
+        et.setOnFocusChangeListener { _, f -> if (!f) finish(true) }
+        parent.removeViewAt(idx); parent.addView(et, idx)
+        inlineEd = et
+        et.requestFocus()
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(et, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
     }
 
     /** Ручное исправление текста: оригинала или перевода. Можно сразу перевести исправленное заново на другую сторону. */
@@ -2617,13 +2661,15 @@ class XD(private val ctx: Activity) {
         }
         val head = LinearLayout(ctx).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(20), dp(6), dp(6), dp(2))
+            setPadding(dp(20), dp(8), dp(8), dp(8))
+            // шапка на сплошном тёмном фоне с белым заголовком — читается при любом стиле
+            background = GradientDrawable().apply { setColor(TtTheme.deep); cornerRadii = floatArrayOf(dp(20).toFloat(), dp(20).toFloat(), dp(20).toFloat(), dp(20).toFloat(), 0f, 0f, 0f, 0f) }
             addView(TextView(ctx).apply {
-                text = title; textSize = 18f; setTextColor(TtTheme.text); typeface = android.graphics.Typeface.DEFAULT_BOLD
+                text = title; textSize = 19f; setTextColor(Color.WHITE); typeface = android.graphics.Typeface.DEFAULT_BOLD
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
             addView(TextView(ctx).apply {
-                text = "✕"; textSize = 26f; setTextColor(TtTheme.sub)
+                text = "✕"; textSize = 26f; setTextColor(Color.WHITE)
                 setPadding(dp(14), dp(6), dp(14), dp(6))
                 setOnClickListener { d.dismiss() }
             })
@@ -2639,7 +2685,7 @@ class XD(private val ctx: Activity) {
             val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(4), dp(14), dp(10)) }
             its.forEachIndexed { i, label ->
                 col.addView(Button(ctx).apply {
-                    text = label; Pill.style(this, if (label.startsWith("♻")) 4 else i % 5)
+                    text = label; Pill.styleVivid(this, if (label.startsWith("♻")) 4 else i % 6)
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(5), 0, dp(5)) }
                     setOnClickListener { itemClick?.invoke(d, i); d.dismiss() }
                 })
@@ -2662,7 +2708,7 @@ class XD(private val ctx: Activity) {
         if (pos != null || neg != null) {
             val row = LinearLayout(ctx).apply { gravity = Gravity.END; setPadding(dp(8), dp(4), dp(12), dp(10)) }
             fun btn(t: String, idx: Int, onClick: () -> Unit) = Button(ctx).apply {
-                text = t; Pill.style(this, idx); minHeight = dp(42); textSize = 14f
+                text = t; Pill.styleVivid(this, idx); minHeight = dp(42); textSize = 14f
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) }
                 setOnClickListener { onClick() }
             }
