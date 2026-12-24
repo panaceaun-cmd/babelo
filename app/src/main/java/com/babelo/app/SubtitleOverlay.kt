@@ -29,7 +29,7 @@ object SubtitleOverlay {
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-                PixelFormat.TRANSLUCENT).apply { gravity = Gravity.BOTTOM; y = 140 }
+                PixelFormat.TRANSLUCENT).apply { gravity = Gravity.BOTTOM; y = 140; alpha = 0.8f }   // Android 12+: непрозрачнее 0.8 — касания под окном блокируются (нельзя листать и открыть «во весь экран»)
             wm.addView(this, lp); view = this
         }
         v.text = text

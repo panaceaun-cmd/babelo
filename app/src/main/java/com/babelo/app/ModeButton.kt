@@ -53,7 +53,9 @@ object ModeButton {
         val d = ctx.resources.displayMetrics.density
         fun dp(x: Int) = (x * d).toInt()
         val wm = ctx.getSystemService(WindowManager::class.java)
-        val p = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+        val dm0 = ctx.resources.displayMetrics
+        val panelW = minOf((dm0.widthPixels * 0.84f).toInt(), dp(340))               // панель не шире экрана: все кнопки, включая ✕, на виду
+        val p = WindowManager.LayoutParams(panelW, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -70,23 +72,22 @@ object ModeButton {
             setBackgroundColor(Color.argb(140, 0, 0, 0)); setPadding(dp(2), dp(2), dp(2), dp(2))
         }
         // компактные «таблетки» без крупных значков: панель маленькая и не закрывает видео
-        fun pill(t: String, style: Int, w: Int, f: () -> Unit) = Button(ctx).apply {
-            text = t; isAllCaps = false; textSize = 12f; setOnClickListener { f() }
-            background = Pill.drawable(d, style); setTextColor(Color.WHITE); typeface = android.graphics.Typeface.DEFAULT_BOLD
-            stateListAnimator = null; minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
-            setPadding(dp(10), dp(3), dp(10), dp(3))
-            layoutParams = LinearLayout.LayoutParams(w, dp(32)).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
+        fun pill(t: String, style: Int, w: Int, wt: Float, f: () -> Unit) = Button(ctx).apply {
+            text = t; isAllCaps = false; textSize = 11f; maxLines = 2; setOnClickListener { f() }; Pill.style(this, style)
+            textSize = 11f; minHeight = dp(34); minimumHeight = dp(34); minWidth = 0; minimumWidth = 0
+            setPadding(dp(6), dp(2), dp(6), dp(2)); compoundDrawablePadding = dp(3)
+            layoutParams = LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT, wt).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
         }
         val row1 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        row1.addView(pill("⠿", 2, ViewGroup.LayoutParams.WRAP_CONTENT) {})                         // ручка (тянуть можно и за любую кнопку)
-        row1.addView(pill("▶ Начать перевод", 1, ViewGroup.LayoutParams.WRAP_CONTENT) {
+        row1.addView(pill("⠿", 2, dp(40), 0f) {})                         // ручка (тянуть можно и за любую кнопку)
+        row1.addView(pill("▶ Начать перевод", 1, 0, 1.7f) {
             // как «Начать перевод» в меню; если перевод уже идёт — заново для того видео, что открыто сейчас
             if (TranslateService.running) { Toggle.stopNow(ctx); h.postDelayed({ Toggle.begin(ctx) }, 1500) } else Toggle.begin(ctx)
         })
-        row1.addView(pill("■ Стоп", 4, ViewGroup.LayoutParams.WRAP_CONTENT) { Toggle.stopNow(ctx) })
-        row1.addView(pill("✕", Pill.NAVY, ViewGroup.LayoutParams.WRAP_CONTENT) { dismissed = true; hide(ctx) })
+        row1.addView(pill("■ Стоп", 4, 0, 1f) { Toggle.stopNow(ctx) })
+        row1.addView(pill("✕", Pill.NAVY, dp(40), 0f) { dismissed = true; hide(ctx) })
         panel.addView(row1)
-        val mb = pill(title(ctx), 0, ViewGroup.LayoutParams.MATCH_PARENT) {
+        val mb = pill(title(ctx), 0, ViewGroup.LayoutParams.MATCH_PARENT, 0f) {
             // по кругу: непрерывный → непрерывный без оригинала → прерывистый → непрерывный
             val sp = Cfg.p(ctx)
             val cur = if (Cfg.mode(ctx) == "interrupted") 2 else if (Cfg.muteOrig(ctx)) 1 else 0
