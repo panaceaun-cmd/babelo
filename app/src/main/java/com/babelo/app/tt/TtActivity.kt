@@ -789,6 +789,7 @@ class TtActivity : Activity() {
             val sr = 16000
             val buf = FloatArray(sr * 30)
             var n = 0; var speech = false; var silentMs = 0; var speechChunks = 0
+            var agcT = 0.0
             var ar: AudioRecord? = null
             try {
                 val minBuf = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -800,8 +801,12 @@ class TtActivity : Activity() {
                 while (recording && n + chunk.size <= buf.size) {
                     val r = r0.read(chunk, 0, chunk.size)
                     if (r <= 0) continue
+                    var s0 = 0.0
+                    for (i in 0 until r) { val v = chunk[i] / 32768.0; s0 += v * v }
+                    agcT = maxOf(Math.sqrt(s0 / r), agcT * 0.992)                       // автоусиление до предела, заданного чувствительностью
+                    val gg = minOf(micMaxGain(), maxOf(1.0, 0.09 / maxOf(agcT, 1e-5)))
                     var sum = 0.0
-                    for (i in 0 until r) { val f = chunk[i] / 32768f; buf[n + i] = f; sum += (f * f).toDouble() }
+                    for (i in 0 until r) { val f = (chunk[i] / 32768f * gg.toFloat()).coerceIn(-0.98f, 0.98f); buf[n + i] = f; sum += (f * f).toDouble() }
                     n += r
                     val rms = Math.sqrt(sum / r)
                     val lvl = (rms * 8).toFloat()
@@ -1492,7 +1497,7 @@ class TtActivity : Activity() {
                     var s2 = 0.0
                     for (i in 0 until r) { val v = chunk[i] / 32768.0; s2 += v * v }
                     agcTrack = maxOf(Math.sqrt(s2 / r), agcTrack * 0.992)
-                    val g = if (lecGainManual > 0f) lecGainManual.toDouble() else minOf(40.0, maxOf(1.0, 0.09 / maxOf(agcTrack, 1e-5)))
+                    val g = if (lecGainManual > 0f) lecGainManual.toDouble() else minOf(micMaxGain(), maxOf(1.0, 0.09 / maxOf(agcTrack, 1e-5)))
                     if (g > 1.01) for (i in 0 until r) chunk[i] = (chunk[i] * g).toInt().coerceIn(-32000, 32000).toShort()
                 }
                 val nowMs = System.currentTimeMillis()
@@ -2679,11 +2684,37 @@ class TtActivity : Activity() {
     // ---------------------------------------------------------------- меню, настройки, история
     private fun menu(@Suppress("UNUSED_PARAMETER") anchor: View) = showSettings()
 
+    /** Чувствительность микрофона 0–100 % (по умолчанию 100 — максимум: слышит издалека). Это верхний предел автоусиления тихого звука. */
+    private fun micMaxGain(): Double = 1.0 + 59.0 * Math.pow(prefs.getInt("mic_sens", 100).coerceIn(0, 100) / 100.0, 2.0)
+
+    private fun showMicSens() {
+        val dens = resources.displayMetrics.density
+        fun dp(v: Int) = (v * dens).toInt()
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(8)) }
+        val tv = TextView(this).apply { textSize = 15f; setTextColor(TtTheme.text) }
+        val bar = SeekBar(this).apply {
+            max = 100; progress = prefs.getInt("mic_sens", 100).coerceIn(0, 100)
+            tv.text = "Чувствительность: $progress%" + if (progress == 100) " (максимум: слышит издалека)" else ""
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    tv.text = "Чувствительность: $p%" + if (p == 100) " (максимум: слышит издалека)" else ""
+                    if (fromUser) prefs.edit().putInt("mic_sens", p).apply()
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        box.addView(tv); box.addView(bar)
+        box.addView(TextView(this).apply { text = "Выше — микрофон лучше слышит тихую и далёкую речь (телевизор, собеседник через комнату). Ниже — меньше лишних шумов."; textSize = 12f; setTextColor(TtTheme.sub); setPadding(0, dp(10), 0, 0) })
+        XD(this).setTitle("🎚 Чувствительность микрофона").setView(box).setPositiveButton("Готово", null).show()
+    }
+
     private fun showSettings() {
         val auto = prefs.getBoolean("auto", true)
         val tt = if (prefs.getString("tts", "neural") == "neural") "нейросетевой" else "системный"
         val items = arrayOf(
             "🎓 Непрерывный перевод (лекция)",
+            "🎚 Чувствительность микрофона: ${prefs.getInt("mic_sens", 100)}%",
             "🕘 История",
             "🎨 Оформление (стиль, тёмный режим)",
             "Озвучка: $tt, голоса",
@@ -2698,20 +2729,21 @@ class TtActivity : Activity() {
         XD(this).setTitle("Настройки").pills().setItems(items) { _, i ->
             when (i) {
                 0 -> showLecture()
-                1 -> showHist(false)
-                2 -> showAppearance()
-                3 -> showVoiceDialog()
-                4 -> showOffline()
-                5 -> { val v = !prefs.getBoolean("offline_only", false); prefs.edit().putBoolean("offline_only", v).apply()
+                1 -> showMicSens()
+                2 -> showHist(false)
+                3 -> showAppearance()
+                4 -> showVoiceDialog()
+                5 -> showOffline()
+                6 -> { val v = !prefs.getBoolean("offline_only", false); prefs.edit().putBoolean("offline_only", v).apply()
                        Toast.makeText(this, if (v) "Всегда офлайн: включено" else "Офлайн только без сети", Toast.LENGTH_SHORT).show() }
-                6 -> showWhisperSize()
-                7 -> { prefs.edit().putBoolean("auto", !auto).apply()
+                7 -> showWhisperSize()
+                8 -> { prefs.edit().putBoolean("auto", !auto).apply()
                        Toast.makeText(this, if (!auto) "Автообновление включено" else "Автообновление выключено", Toast.LENGTH_SHORT).show() }
-                8 -> { val v = !prefs.getBoolean("sys", false); prefs.edit().putBoolean("sys", v).apply(); failCount = 0
+                9 -> { val v = !prefs.getBoolean("sys", false); prefs.edit().putBoolean("sys", v).apply(); failCount = 0
                        Toast.makeText(this, if (v) "Системное окно голосового ввода" else "Встроенное распознавание", Toast.LENGTH_LONG).show() }
-                9 -> { wizardSeen.clear(); runSetup() }
-                10 -> checkUpdate(false)
-                11 -> resetSettings()
+                10 -> { wizardSeen.clear(); runSetup() }
+                11 -> checkUpdate(false)
+                12 -> resetSettings()
             }
         }.show()
     }
