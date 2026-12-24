@@ -13,6 +13,7 @@ import java.io.File
 class PiperImpl : NeuralTts {
     private var tts: OfflineTts? = null
     private var track: AudioTrack? = null
+    init { TtVol.apply = { g -> try { track?.setVolume(g) } catch (e: Throwable) { } } }
 
     override fun load(modelDir: String): Boolean {
         val onnx = File(modelDir).walkTopDown().firstOrNull { it.isFile && it.name.endsWith(".onnx") } ?: return false
@@ -50,7 +51,7 @@ class PiperImpl : NeuralTts {
             .setBufferSizeInBytes(maxOf(minBuf, sampleRate * 2))
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
-        tr.setVolume(1.0f)
+        tr.setVolume(TtVol.gain)
         track = tr
         tr.play()
         var off = 0
@@ -87,4 +88,11 @@ class PiperImpl : NeuralTts {
         try { tts?.release() } catch (e: Throwable) { }
         tts = null
     }
+}
+
+/** Громкость озвучки Talking Translator (0..1). Меняется ползунком на главном экране, действует и на уже играющий звук. */
+object TtVol {
+    @Volatile var gain = 1f
+    @Volatile var apply: ((Float) -> Unit)? = null
+    fun set(g: Float) { gain = g.coerceIn(0f, 1f); try { apply?.invoke(gain) } catch (e: Throwable) { } }
 }

@@ -202,6 +202,36 @@ class TtActivity : Activity() {
         }
     }
 
+    /** Быстрая громкость озвучки: значок (нажатие — выключить/включить) и ползунок 0–100 %. */
+    private fun volRow(): View {
+        TtVol.set(prefs.getInt("tt_vol", 100) / 100f)
+        val pct = TextView(this).apply { textSize = 13f; setTextColor(TtTheme.sub); minWidth = dp(44); gravity = Gravity.END }
+        var seek: SeekBar? = null
+        var last = prefs.getInt("tt_vol_last", 100).coerceAtLeast(10)
+        val ic = icon("🔊", TEAL) {
+            val cur = seek?.progress ?: 100
+            if (cur > 0) { last = cur; prefs.edit().putInt("tt_vol_last", cur).apply(); seek?.progress = 0 } else seek?.progress = last
+        }
+        seek = SeekBar(this).apply {
+            max = 100; progress = prefs.getInt("tt_vol", 100).coerceIn(0, 100)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            pct.text = if (progress == 0) "выкл" else "$progress%"
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    TtVol.set(p / 100f); pct.text = if (p == 0) "выкл" else "$p%"
+                    prefs.edit().putInt("tt_vol", p).apply()
+                    if (p == 0) { try { tts?.stop() } catch (e: Throwable) { }; try { neural?.stop() } catch (e: Throwable) { } }
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        return LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), 0, dp(12), 0)
+            addView(ic); addView(seek); addView(pct)
+        }
+    }
+
     private fun spacer() = View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }
 
     private fun makeSpinner(sel: Int, key: String) = Spinner(this).apply {
@@ -321,7 +351,7 @@ class TtActivity : Activity() {
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-            addView(tools); addView(botTv); addView(ttsInfo); addView(pb); addView(bar); addView(langRow)
+            addView(tools); addView(volRow()); addView(botTv); addView(ttsInfo); addView(pb); addView(bar); addView(langRow)
         }
         root.addView(top); root.addView(bottom)
         // кнопка в правом верхнем углу: текст собеседника перевёрнут (как сидит напротив) или обычный - как удобнее читать
@@ -1746,7 +1776,7 @@ class TtActivity : Activity() {
                 if (t != null && ttsReady) {
                     t.setLanguage(Locale.forLanguageTag(l.tag))
                     t.setSpeechRate(minOf(2.5f, maxOf(0.5f, speed)))
-                    t.speak(text, TextToSpeech.QUEUE_ADD, null, "lec")
+                    t.speak(text, TextToSpeech.QUEUE_ADD, ttsParams(), "lec")
                     Thread.sleep(300)
                     var guard = 0
                     while (lecLive && !lecPaused && t.isSpeaking && guard < 600) { Thread.sleep(100); guard++ }
@@ -2255,7 +2285,7 @@ class TtActivity : Activity() {
         if (t == null || !ttsReady) return false
         val r = t.setLanguage(Locale.forLanguageTag(l.tag))
         if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) return false
-        t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "u")
+        t.speak(text, TextToSpeech.QUEUE_FLUSH, ttsParams(), "u")
         ttsStatus("🔊 Системный синтезатор")
         return true
     }
@@ -2287,8 +2317,11 @@ class TtActivity : Activity() {
         }
     }
 
+    private fun ttsParams() = android.os.Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, TtVol.gain) }
+
     private fun speak(text: String, l: Lang) {
         if (text.isBlank()) return
+        if (TtVol.gain <= 0.001f) { ttsStatus("🔇 Озвучка выключена (ползунок громкости)"); return }
         val n = neural
         val v = selectedVoice(l)
         val wantNeural = prefs.getString("tts", "neural") == "neural"
