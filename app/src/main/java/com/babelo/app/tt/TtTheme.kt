@@ -16,12 +16,13 @@ object TtTheme {
         Style("Бирюзовый (классика)", 0xFF009688.toInt(), 0xFF4DB6AC.toInt(), 0xFF00796B.toInt()))
 
     const val DEF_STYLE = 0
-    const val DEF_DARK = true
+    const val DEF_DARK = false
 
     var style = DEF_STYLE; private set
     var dark = DEF_DARK; private set
 
     fun load(p: SharedPreferences) {
+        if (!p.getBoolean("look_v2", false)) p.edit().remove("th_style").remove("th_dark").putBoolean("look_v2", true).commit()   // новое умолчание: зелёный, светлый
         style = p.getInt("th_style", DEF_STYLE).coerceIn(0, styles.size - 1)
         dark = p.getBoolean("th_dark", DEF_DARK)
     }

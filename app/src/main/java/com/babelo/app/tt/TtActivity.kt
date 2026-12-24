@@ -166,7 +166,7 @@ class TtActivity : Activity() {
 
     // ---------------------------------------------------------------- интерфейс
     /** Значки из набора пользователя вместо символов: те же, что в Talking Translator на Windows. */
-    private val ttIcons = mapOf("⧉" to "doc", "✎" to "docadd", "★" to "star", "🕘" to "history", "🎓" to "cap", "🎙" to "mic",
+    private val ttIcons = mapOf("⧉" to "doc", "✎" to "pencil", "★" to "star", "🕘" to "history", "🎓" to "cap", "🎙" to "mic",
         "⚙" to "gear", "⇄" to "refresh", "🔊" to "volume", "✕" to "broom")
 
     private fun iconView(label: String, w: Int, h: Int, pad: Int): View? {
@@ -330,8 +330,25 @@ class TtActivity : Activity() {
             addView(tools); addView(botTv); addView(ttsInfo); addView(pb); addView(bar); addView(langRow)
         }
         root.addView(top); root.addView(bottom)
-        setContentView(root)
-        mainRoot = root
+        // кнопка в правом верхнем углу: текст собеседника перевёрнут (как сидит напротив) или обычный - как удобнее читать
+        top.rotation = if (prefs.getBoolean("flip_top", true)) 180f else 0f
+        val flipBtn = (iconView("⇄", dp(44), dp(44), dp(5)) ?: TextView(this).apply { text = "⇅"; textSize = 22f; gravity = Gravity.CENTER }).apply {
+            setOnClickListener {
+                val f = top.rotation == 0f
+                top.animate().rotation(if (f) 180f else 0f).setDuration(220).start()
+                prefs.edit().putBoolean("flip_top", f).apply()
+                Toast.makeText(this@TtActivity, if (f) "Текст собеседника перевёрнут" else "Текст собеседника обычный", Toast.LENGTH_SHORT).show()
+            }
+        }
+        val sbId = resources.getIdentifier("status_bar_height", "dimen", "android")
+        val wrap = FrameLayout(this).apply {
+            addView(root, FrameLayout.LayoutParams(-1, -1))
+            addView(flipBtn, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply {
+                topMargin = (if (sbId > 0) resources.getDimensionPixelSize(sbId) else dp(24)) + dp(2); rightMargin = dp(6)
+            })
+        }
+        setContentView(wrap)
+        mainRoot = wrap
         botText = prefs.getString("last_bot", "") ?: ""
         topText = prefs.getString("last_top", "") ?: ""
         if (botText.isNotEmpty()) botTv.text = botText
