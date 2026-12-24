@@ -670,7 +670,7 @@ class TranslateService : Service() {
         runCatching { recRef?.stop(); recRef?.release() }; recRef = null
         restoreVolume(); dub.release(); Engines.stopSpeaking()
         if (paused) { runCatching { MediaBridge.play(this, playerRef) }; paused = false }   // resume the video we paused
-        SubtitleOverlay.enabled = false; SubtitleOverlay.hide(this); MenuOverlay.hide(this); ModeButton.hide(this)
+        SubtitleOverlay.enabled = false; SubtitleOverlay.hide(this); MenuOverlay.hide(this); ModeButton.refresh(this)     // панель с кнопками остаётся: можно сразу начать снова
         if (was) {
             notifyState(); updateNotif("Super Translation Panacea готов — нажмите кнопку 🌐")
             releaseJob = scope.launch { delay(180_000); if (!running) Engines.release() }   // free memory when idle
@@ -679,6 +679,7 @@ class TranslateService : Service() {
 
     private fun quit() {
         stopTranslating()
+        ModeButton.hide(this)
         val p = projection; projection = null; armed = false
         runCatching { p?.stop() }
         notifyState()
