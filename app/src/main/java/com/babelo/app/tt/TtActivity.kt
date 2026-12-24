@@ -949,8 +949,13 @@ class TtActivity : Activity() {
     private var lecRoot: View? = null
     private var lecStatusTv: TextView? = null
     private var lecMsgTv: TextView? = null
-    private var lecTextTv: TextView? = null
+    private var lecTextTv: TextView? = null          // оригинал (верхнее окно)
     private var lecScroll: ScrollView? = null
+    private var lecTrTv: TextView? = null            // перевод (нижнее окно)
+    private var lecTrScroll: ScrollView? = null
+    private var lecOrigR: List<IntArray> = emptyList()   // для каждой показанной фразы: [номер, начало, конец] в окне оригинала
+    private var lecTrR: List<IntArray> = emptyList()     // то же в окне перевода
+    @Volatile private var lecGainManual = 0f             // ручная чувствительность микрофона (0 = автоусиление)
     private var lecSpeedTv: TextView? = null
     private var lecSpSrc: Spinner? = null
     private var lecSpDst: Spinner? = null
@@ -1000,7 +1005,8 @@ class TtActivity : Activity() {
     }
 
     private fun lecShow() {
-        val orig = StringBuilder(); val trs = StringBuilder()
+        val orig = android.text.SpannableStringBuilder(); val trs = android.text.SpannableStringBuilder()
+        val oR = ArrayList<IntArray>(); val tR = ArrayList<IntArray>()
         synchronized(lecLock) {
             val total = lecSegs.size
             val from = if (lecReplay) maxOf(0, lecCursor - 2) else 0
@@ -1008,16 +1014,95 @@ class TtActivity : Activity() {
             val tr = lecTr[lecDst.tag]
             for (i in from until to) {                                  // сплошной текст, без нумерации фраз
                 if (orig.isNotEmpty()) orig.append(' ')
-                orig.append(lecSegs[i].text)
+                val s0 = orig.length
+                orig.append(lecSegs[i].text); oR.add(intArrayOf(i, s0, orig.length))
                 val x = tr?.getOrNull(i) ?: ""
-                if (x.isNotEmpty()) { if (trs.isNotEmpty()) trs.append(' '); trs.append(x) }
+                if (x.isNotEmpty()) {
+                    if (trs.isNotEmpty()) trs.append(' ')
+                    val t0 = trs.length
+                    trs.append(x); tR.add(intArrayOf(i, t0, trs.length))
+                }
             }
         }
-        val sb = StringBuilder(orig)
-        if (trs.isNotEmpty()) sb.append("\n\n— перевод —\n").append(trs)
         runOnUiThread {
-            lecTextTv?.text = sb.toString()
-            if (!lecReplay) lecScroll?.post { lecScroll?.fullScroll(View.FOCUS_DOWN) }
+            lecOrigR = oR; lecTrR = tR
+            lecTextTv?.setText(orig, TextView.BufferType.SPANNABLE)
+            lecTrTv?.setText(trs, TextView.BufferType.SPANNABLE)
+            if (!lecReplay) {
+                lecScroll?.post { lecScroll?.fullScroll(View.FOCUS_DOWN) }
+                lecTrScroll?.post { lecTrScroll?.fullScroll(View.FOCUS_DOWN) }
+            }
+        }
+    }
+
+    // ---------- нажатие на слово: подсветка слова и парного слова в другом окне ----------
+    private val wordRx = Regex("[\\p{L}\\p{N}][\\p{L}\\p{N}'’\\-]*")
+    private fun lecNorm(w: String) = w.lowercase().replace('ё', 'е').trim('.', ',', ';', ':', '!', '?', '…', '"', '\'', '«', '»', '(', ')', '-', ' ')
+    private fun lecSameWord(a: String, b: String): Boolean {
+        val x = lecNorm(a); val y = lecNorm(b)
+        if (x.isEmpty() || y.isEmpty()) return false
+        if (x == y) return true
+        val n = minOf(x.length, y.length)
+        return n >= 4 && x.substring(0, 4) == y.substring(0, 4)
+    }
+
+    private fun lecHighlight(tv: TextView?, from: Int, to: Int) {
+        val t = tv?.text as? android.text.Spannable ?: return
+        for (sp in t.getSpans(0, t.length, android.text.style.BackgroundColorSpan::class.java)) t.removeSpan(sp)
+        for (sp in t.getSpans(0, t.length, android.text.style.ForegroundColorSpan::class.java)) t.removeSpan(sp)
+        if (from < 0 || to <= from) return
+        t.setSpan(android.text.style.BackgroundColorSpan(0xFFFFE94D.toInt()), from, to, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        t.setSpan(android.text.style.ForegroundColorSpan(Color.BLACK), from, to, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+
+    /** Нажатие на слово: запись, перевод и озвучка встают на паузу, слово и парное слово в другом окне подсвечиваются жёлтым. */
+    private fun lecTap(side: Int, off: Int) {
+        val tv = if (side == 0) lecTextTv else lecTrTv
+        val other = if (side == 0) lecTrTv else lecTextTv
+        val ranges = if (side == 0) lecOrigR else lecTrR
+        val oRanges = if (side == 0) lecTrR else lecOrigR
+        val r = ranges.firstOrNull { off >= it[1] && off <= it[2] } ?: return
+        val text = tv?.text?.toString() ?: return
+        val ws = wordRx.findAll(text.substring(r[1], r[2])).toList()
+        val wi = ws.indexOfFirst { off - r[1] >= it.range.first && off - r[1] <= it.range.last + 1 }
+        if (wi < 0) return
+        if (lecLive && !lecPaused || lecSpeaking) { lecPause(); asrQ.clear(); ttsQ.clear() }
+        lecMsgTv?.text = "Пауза: просмотр слов. Нажмите ▶ Старт, чтобы продолжить."
+        val w = ws[wi]
+        lecHighlight(tv, r[1] + w.range.first, r[1] + w.range.last + 1)
+        val orr = oRanges.firstOrNull { it[0] == r[0] }
+        if (orr == null) { lecHighlight(other, -1, -1); return }
+        val otext = other?.text?.toString() ?: return
+        val ows = wordRx.findAll(otext.substring(orr[1], orr[2])).toList()
+        if (ows.isEmpty()) return
+        val base = Math.round(wi.toFloat() * (ows.size - 1) / maxOf(ws.size - 1, 1))
+        fun mark(j: Int) { val o = ows[j.coerceIn(0, ows.size - 1)]; lecHighlight(other, orr[1] + o.range.first, orr[1] + o.range.last + 1) }
+        mark(base)
+        val a = if (side == 0) lecSrc else lecDst
+        val b = if (side == 0) lecDst else lecSrc
+        thread {                                                       // уточняем: переводим само слово и ищем его в другом окне
+            val rev = try { translateBlocking(w.value, a, b) } catch (e: Throwable) { null }
+            if (rev.isNullOrBlank()) return@thread
+            val toks = wordRx.findAll(rev).map { it.value }.toList()
+            val cand = ows.indices.filter { k -> toks.any { lecSameWord(it, ows[k].value) } }
+            if (cand.isNotEmpty()) { val j = cand.minByOrNull { Math.abs(it - base) } ?: base; runOnUiThread { mark(j) } }
+        }
+    }
+
+    private fun wordPane(sideN: Int): TextView = TextView(this).apply {
+        textSize = if (sideN == 0) 16f else 16f; setTextColor(TtTheme.text); setPadding(dp(8), dp(8), dp(8), dp(8))
+        if (sideN == 1) typeface = android.graphics.Typeface.DEFAULT_BOLD
+        isClickable = true
+        var dx = 0f; var dy = 0f
+        setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { dx = ev.x; dy = ev.y }
+                android.view.MotionEvent.ACTION_UP -> if (Math.abs(ev.x - dx) < dp(10) && Math.abs(ev.y - dy) < dp(10)) {
+                    val off = (v as TextView).getOffsetForPosition(ev.x, ev.y)
+                    lecTap(sideN, off)
+                }
+            }
+            false
         }
     }
 
@@ -1080,11 +1165,27 @@ class TtActivity : Activity() {
         }
         lecStatusTv = TextView(this).apply { textSize = 15f; setTextColor(TtTheme.light); setPadding(dp(4), dp(6), dp(4), 0) }
         lecMsgTv = TextView(this).apply { textSize = 12f; setTextColor(TtTheme.sub); setPadding(dp(4), 0, dp(4), dp(4)) }
-        lecTextTv = TextView(this).apply { textSize = 16f; setTextColor(TtTheme.text); setPadding(dp(8), dp(8), dp(8), dp(8)) }
-        lecScroll = ScrollView(this).apply {
-            addView(lecTextTv)
+        lecTextTv = wordPane(0); lecTrTv = wordPane(1)
+        fun pane(tv: TextView) = ScrollView(this).apply {
+            addView(tv)
             background = GradientDrawable().apply { setColor(TtTheme.card); cornerRadius = dp(16).toFloat(); setStroke(dp(1), TtTheme.deep) }
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        lecScroll = pane(lecTextTv!!); lecTrScroll = pane(lecTrTv!!)
+        fun cap(t: String) = TextView(this).apply { text = t; textSize = 12f; setTextColor(TtTheme.sub); setPadding(dp(6), dp(4), dp(6), dp(2)) }
+        val gainTv = TextView(this).apply { textSize = 12f; setPadding(dp(4), dp(6), dp(4), 0) }
+        val gainBar = SeekBar(this).apply {
+            max = 40; progress = prefs.getInt("lec_gain", 0).coerceIn(0, 40); lecGainManual = progress.toFloat()
+            gainTv.text = "Чувствительность микрофона: " + (if (progress == 0) "авто" else "×$progress")
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    lecGainManual = p.toFloat()
+                    gainTv.text = "Чувствительность микрофона: " + (if (p == 0) "авто (подстраивается к тихому звуку)" else "×$p")
+                    if (fromUser) prefs.edit().putInt("lec_gain", p).apply()
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
         }
         lecSpeedTv = TextView(this).apply { textSize = 13f; setPadding(dp(4), dp(8), dp(4), 0) }
         val seek = SeekBar(this).apply {
@@ -1127,7 +1228,13 @@ class TtActivity : Activity() {
                 text = lecAudioLabel()
             }
         }
-        root.addView(lecScroll); root.addView(lecSpeedTv); root.addView(seek); root.addView(lecAudioTv); root.addView(row1); root.addView(row2)
+        val row3 = LinearLayout(this).apply {
+            addView(lbtn("🎧 Слушать запись", TtTheme.neutral) { lecListen() })
+            addView(lbtn("📤 Отправить", TEAL) { lecShare() })
+        }
+        root.addView(cap("Оригинал — нажмите на слово: оно и его перевод подсветятся жёлтым"))
+        root.addView(lecScroll); root.addView(cap("Перевод")); root.addView(lecTrScroll)
+        root.addView(lecSpeedTv); root.addView(seek); root.addView(gainTv); root.addView(gainBar); root.addView(lecAudioTv); root.addView(row1); root.addView(row2); root.addView(row3)
         lecRoot = root
     }
 
@@ -1338,6 +1445,8 @@ class TtActivity : Activity() {
             var noise = 0.008
             var halfDuplex = true
             var lastHd = 0L
+            var agcTrack = 0.0
+            try { android.media.audiofx.AutomaticGainControl.create(rec0.audioSessionId)?.enabled = true } catch (e: Throwable) { }
             while (lecLive && gen == lecGen) {
                 if (lecPaused) {
                     if (active) { rec0.stop(); active = false }
@@ -1348,6 +1457,14 @@ class TtActivity : Activity() {
                 val r = rec0.read(chunk, 0, chunk.size)
                 if (r <= 0) continue
                 val ms = r * 1000 / sr
+                // автоусиление: тихий звук (телевизор, далёкий голос) поднимается до уровня, удобного для распознавания
+                run {
+                    var s2 = 0.0
+                    for (i in 0 until r) { val v = chunk[i] / 32768.0; s2 += v * v }
+                    agcTrack = maxOf(Math.sqrt(s2 / r), agcTrack * 0.992)
+                    val g = if (lecGainManual > 0f) lecGainManual.toDouble() else minOf(40.0, maxOf(1.0, 0.09 / maxOf(agcTrack, 1e-5)))
+                    if (g > 1.01) for (i in 0 until r) chunk[i] = (chunk[i] * g).toInt().coerceIn(-32000, 32000).toShort()
+                }
                 val nowMs = System.currentTimeMillis()
                 if (nowMs - lastHd > 2000) { halfDuplex = lecHalfDuplex(); lastHd = nowMs }
                 // перевод звучит через динамик: микрофон его не слушает, а в запись пишется тишина
@@ -1387,7 +1504,7 @@ class TtActivity : Activity() {
                     seg.add(f); segLenMs += ms
                     if (speechNow) silentMs = 0 else silentMs += ms
                     // фраза заканчивается после паузы около секунды (или через 20 секунд непрерывной речи)
-                    if (silentMs >= 1000 || segLenMs >= 20000) {
+                    if (silentMs >= 800 || segLenMs >= 15000) {
                         lecFlush(seg, segStart, totalMs + ms)
                         inSeg = false; silentMs = 0
                     }
@@ -1751,6 +1868,142 @@ class TtActivity : Activity() {
         return if (f != null && j != null && f.exists() && f.lastModified() >= j.lastModified()) f.readText() else lecJoined()
     }
 
+    // ---------- звук (m4a) и текстовый файл; прослушивание и отправка ----------
+    /** Android не умеет кодировать mp3 сам, поэтому звук лекции сжимается в m4a (AAC) — его играют все мессенджеры и плееры. */
+    private fun lecEncodeM4a(pcm: File, out: File, rate: Int = 16000) {
+        val fmt = android.media.MediaFormat.createAudioFormat(android.media.MediaFormat.MIMETYPE_AUDIO_AAC, rate, 1).apply {
+            setInteger(android.media.MediaFormat.KEY_AAC_PROFILE, android.media.MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+            setInteger(android.media.MediaFormat.KEY_BIT_RATE, 48000); setInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+        }
+        val codec = android.media.MediaCodec.createEncoderByType(android.media.MediaFormat.MIMETYPE_AUDIO_AAC)
+        codec.configure(fmt, null, null, android.media.MediaCodec.CONFIGURE_FLAG_ENCODE); codec.start()
+        if (out.exists()) out.delete()
+        val muxer = android.media.MediaMuxer(out.path, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        var track = -1; var started = false
+        val info = android.media.MediaCodec.BufferInfo(); val buf = ByteArray(8192)
+        var inDone = false; var outDone = false; var pts = 0L
+        try {
+            pcm.inputStream().buffered().use { ins ->
+                while (!outDone) {
+                    if (!inDone) {
+                        val ii = codec.dequeueInputBuffer(10000)
+                        if (ii >= 0) {
+                            val ib = codec.getInputBuffer(ii)!!; ib.clear()
+                            val n = ins.read(buf, 0, minOf(buf.size, ib.capacity()))
+                            if (n <= 0) { codec.queueInputBuffer(ii, 0, 0, pts, android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
+                            else { ib.put(buf, 0, n); codec.queueInputBuffer(ii, 0, n, pts, 0); pts += (n / 2) * 1_000_000L / rate }
+                        }
+                    }
+                    val oi = codec.dequeueOutputBuffer(info, 10000)
+                    if (oi == android.media.MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { track = muxer.addTrack(codec.outputFormat); muxer.start(); started = true }
+                    else if (oi >= 0) {
+                        val ob = codec.getOutputBuffer(oi)!!
+                        if (info.flags and android.media.MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) info.size = 0
+                        if (info.size > 0 && started) { ob.position(info.offset); ob.limit(info.offset + info.size); muxer.writeSampleData(track, ob, info) }
+                        codec.releaseOutputBuffer(oi, false)
+                        if (info.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outDone = true
+                    }
+                }
+            }
+        } finally {
+            try { codec.stop() } catch (e: Throwable) { }
+            try { codec.release() } catch (e: Throwable) { }
+            try { if (started) muxer.stop() } catch (e: Throwable) { }
+            try { muxer.release() } catch (e: Throwable) { }
+        }
+    }
+
+    /** Текст лекции: каждое предложение — оригинал и под ним перевод. */
+    private fun lecPairsText(): String {
+        val sb = StringBuilder(lecTitle).append("\n").append(lecSrc.name).append(" → ").append(lecDst.name).append("\n\n")
+        synchronized(lecLock) {
+            val tr = lecTr[lecDst.tag]
+            for (i in lecSegs.indices) {
+                sb.append(i + 1).append(". [").append(fmtMs(lecSegs[i].startMs)).append("] ").append(lecSegs[i].text).append("\n")
+                val x = tr?.getOrNull(i) ?: ""
+                if (x.isNotEmpty()) sb.append("   ").append(x).append("\n")
+                sb.append("\n")
+            }
+        }
+        return sb.toString()
+    }
+
+    /** Готовит звук (m4a) и текст (txt) лекции и передаёт список файлов. Идущая лекция ставится на паузу. */
+    private fun lecPrepareFiles(cb: (List<File>) -> Unit) {
+        val dir = lecDir
+        if (dir == null || lecSegs.isEmpty()) { note("Пока нечего отправлять: начните лекцию."); return }
+        if (lecLive && !lecPaused) lecPause()
+        lecSay("Готовлю файлы…")
+        thread {
+            val files = ArrayList<File>()
+            try {
+                synchronized(lecLock) { try { lecOrigOut?.flush() } catch (e: Throwable) { } }
+                lecSaveJson()
+                val pcm = File(dir, "orig.pcm")
+                val m4a = File(dir, "lecture_audio.m4a")
+                if (pcm.exists() && pcm.length() > 3200) {
+                    if (!m4a.exists() || m4a.lastModified() < pcm.lastModified()) lecEncodeM4a(pcm, m4a)
+                    if (m4a.exists() && m4a.length() > 0) files.add(m4a)
+                }
+                val txt = File(dir, "lecture_text.txt")
+                txt.writeText(lecPairsText(), Charsets.UTF_8)
+                files.add(txt)
+                lecSay("Файлы готовы: звук m4a и текст txt.")
+            } catch (e: Throwable) { lecSay("Не удалось подготовить файлы: ${e.message}") }
+            runOnUiThread { if (files.isNotEmpty()) cb(files) }
+        }
+    }
+
+    private fun lecShare() {
+        lecPrepareFiles { files ->
+            try {
+                val uris = ArrayList<Uri>(files.map { androidx.core.content.FileProvider.getUriForFile(this, "com.babelo.app.updates", it) })
+                val i = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                    type = "*/*"; putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                    putExtra(Intent.EXTRA_SUBJECT, lecTitle); putExtra(Intent.EXTRA_TEXT, lecTitle)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(i, "Отправить лекцию (звук + текст)"))
+            } catch (e: Throwable) { note("Не удалось открыть отправку: ${e.message}") }
+        }
+    }
+
+    private fun lecListen() {
+        lecPrepareFiles { files ->
+            val f = files.firstOrNull { it.extension == "m4a" } ?: run { note("Звука пока нет: нажмите ▶ Старт и запишите лекцию."); return@lecPrepareFiles }
+            try {
+                val mp = android.media.MediaPlayer().apply { setDataSource(f.path); prepare(); start() }
+                val h = Handler(Looper.getMainLooper())
+                val time = TextView(this).apply { textSize = 22f; gravity = Gravity.CENTER; setTextColor(TtTheme.text); setPadding(0, dp(8), 0, dp(8)) }
+                var alive = true
+                val tick = object : Runnable {
+                    override fun run() {
+                        if (!alive) return
+                        try {
+                            val p = mp.currentPosition / 1000; val t = mp.duration / 1000
+                            time.text = String.format("%d:%02d / %d:%02d", p / 60, p % 60, t / 60, t % 60)
+                        } catch (e: Throwable) { }
+                        h.postDelayed(this, 300)
+                    }
+                }
+                fun b(t: String, onClick: () -> Unit) = Button(this).apply {
+                    text = t; Pill.styleVivid(this, 0); minHeight = dp(44)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(3), 0, dp(3), 0) }
+                    setOnClickListener { onClick() }
+                }
+                val row = LinearLayout(this).apply {
+                    addView(b("⏪ 10") { try { mp.seekTo(maxOf(0, mp.currentPosition - 10000)) } catch (e: Throwable) { } })
+                    addView(b("⏯") { try { if (mp.isPlaying) mp.pause() else mp.start() } catch (e: Throwable) { } })
+                    addView(b("10 ⏩") { try { mp.seekTo(minOf(mp.duration, mp.currentPosition + 10000)) } catch (e: Throwable) { } })
+                }
+                val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(4), dp(16), dp(8)); addView(time); addView(row) }
+                XD(this).setTitle("🎧 Запись лекции").setView(col).setNegativeButton("Закрыть", null)
+                    .setOnDismissListener { alive = false; try { mp.stop() } catch (e: Throwable) { }; try { mp.release() } catch (e: Throwable) { } }.show()
+                h.post(tick)
+            } catch (e: Throwable) { note("Не удалось воспроизвести: ${e.message}") }
+        }
+    }
+
     /** «Сохранить»: лекция остаётся в «📚 Лекции», затем открывается её текст. */
     private fun lecSaveText() {
         if (lecDir == null || lecSegs.isEmpty()) { note("Пока нечего сохранять: начните лекцию."); return }
@@ -1862,6 +2115,14 @@ class TtActivity : Activity() {
                     }
                 }
                 put("text/plain", "original.txt") { it.write(orig.toString().toByteArray()) }
+                put("text/plain", "lecture_text.txt") { it.write(lecPairsText().toByteArray(Charsets.UTF_8)) }
+                try {
+                    val pcm0 = File(dir, "orig.pcm"); val m4a0 = File(dir, "lecture_audio.m4a")
+                    if (pcm0.exists() && pcm0.length() > 3200) {
+                        if (!m4a0.exists() || m4a0.lastModified() < pcm0.lastModified()) lecEncodeM4a(pcm0, m4a0)
+                        put("audio/mp4", "lecture_audio.m4a") { it.write(m4a0.readBytes()) }
+                    }
+                } catch (e: Throwable) { }
                 val origPcm = File(dir, "orig.pcm")
                 if (origPcm.exists() && origPcm.length() > 0) put("audio/wav", "original.wav") { writeWav(it, origPcm, 16000) }
                 for ((tag, sb) in trTexts) {
