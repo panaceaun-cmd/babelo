@@ -14,6 +14,7 @@ import android.os.Bundle
 class ConsentActivity : Activity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
+        AutoLink.info(this, "разрешение на захват звука: показываю запрос Android")
         val mp = getSystemService(MediaProjectionManager::class.java)
         val i = if (Build.VERSION.SDK_INT >= 34) mp.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
                 else mp.createScreenCaptureIntent()
@@ -21,6 +22,8 @@ class ConsentActivity : Activity() {
     }
 
     override fun onActivityResult(rq: Int, rc: Int, d: Intent?) {
+        AutoLink.info(this, "разрешение на захват звука: " + if (rc == RESULT_OK) "выдано" else "НЕ выдано (код $rc)")
+        if (rc != RESULT_OK) android.widget.Toast.makeText(this, "Перевод не включён: нужно разрешить захват звука. Нажмите «Начать перевод» ещё раз и выберите «Начать»/«Разрешить» в окне Android.", android.widget.Toast.LENGTH_LONG).show()
         if (rc == RESULT_OK) {
             TranslateService.projectionCode = rc; TranslateService.projectionData = d
             startForegroundService(Intent(this, TranslateService::class.java).setAction(TranslateService.ACTION_START))

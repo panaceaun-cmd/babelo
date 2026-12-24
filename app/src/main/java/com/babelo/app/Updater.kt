@@ -52,7 +52,7 @@ object Updater {
                     android.app.AlertDialog.Builder(a)
                         .setTitle("Вышла новая версия")
                         .setMessage("Сборка ${info.build} (у вас $cur). Установить сейчас? Настройки и модели сохранятся.")
-                        .setPositiveButton("Установить") { _, _ -> run(a) { t -> Toast.makeText(a, t, Toast.LENGTH_SHORT).show() } }
+                        .setPositiveButton("Установить") { _, _ -> run(a) { t -> a.runOnUiThread { Toast.makeText(a, t, Toast.LENGTH_SHORT).show() } } }
                         .setNegativeButton("Позже", null).show()
                 }
             } catch (_: Exception) { /* нет сети — молча */ }

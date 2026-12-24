@@ -112,6 +112,7 @@ class TranslateService : Service() {
     /** Fatal error only (capture dead etc.): remember it, tell the user, switch translation off — and RESUME the video. */
     private fun fail(t: Throwable) {
         lastError(t)
+        AutoLink.info(this, "служба: ОШИБКА ${t.javaClass.simpleName}: ${t.message} @ ${t.stackTrace.firstOrNull()}")
         runCatching { stopTranslating() }
         if (!armed) runCatching { quit() }
         SubtitleOverlay.show(this, "Super Translation Panacea остановлен: ${t.message ?: t.javaClass.simpleName}".take(120), 6000, true)
@@ -124,6 +125,7 @@ class TranslateService : Service() {
             ACTION_SYNC -> { toggleSync(); return START_NOT_STICKY }
         }
         if (running) return START_NOT_STICKY
+        AutoLink.info(this, "служба: запуск перевода (проекция=${projection != null}, разрешение=${projectionData != null})")
         try {
             if (projection == null && projectionData == null) {          // no permission yet: ask (first time only)
                 startActivity(Toggle.consentIntent(this)); quit(); return START_NOT_STICKY
@@ -173,6 +175,7 @@ class TranslateService : Service() {
         seekableRef = MediaBridge.canSeek(player)
         MediaBridge.play(this, player)                    // the video starts by itself
         running = true; notifyState(); updateNotif("Super Translation Panacea: перевод идёт")
+        AutoLink.info(this, "служба: захват звука начат, перевод идёт")
 
         job = scope.launch(CoroutineExceptionHandler { _, t -> fail(t) }) {
             if (ModelStore.missing(this@TranslateService, targetLang).isNotEmpty()) {

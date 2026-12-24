@@ -40,7 +40,7 @@ object AutoLink {
 
     fun info(ctx: Context, s: String) {
         val p = Cfg.p(ctx)
-        p.edit().putString("autolink_info", (p.getString("autolink_info", "") + "\n" + s).takeLast(900)).apply()
+        p.edit().putString("autolink_info", (p.getString("autolink_info", "") + "\n" + java.text.SimpleDateFormat("HH:mm:ss").format(java.util.Date()) + " " + s).takeLast(2800)).apply()
     }
 
     @Volatile private var origCtl: android.media.session.MediaController? = null

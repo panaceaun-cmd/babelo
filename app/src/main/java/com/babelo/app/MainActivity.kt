@@ -595,7 +595,7 @@ class MainActivity : Activity() {
         refreshInfo()
         if (intent.getBooleanExtra("do_update", false)) {                  // кнопка «Обновить программу» из меню 4 программ
             intent.removeExtra("do_update"); updChecked = true
-            Updater.run(this) { t -> Toast.makeText(this, t, Toast.LENGTH_LONG).show() }
+            Updater.run(this) { t -> runOnUiThread { Toast.makeText(this, t, Toast.LENGTH_LONG).show() } }
         } else if (!updChecked && p.getBoolean("auto_update", true)) { updChecked = true; Updater.autoCheck(this) }   // один раз за запуск
     }
 

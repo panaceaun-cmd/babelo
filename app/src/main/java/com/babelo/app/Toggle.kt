@@ -64,6 +64,7 @@ object Toggle {
     }
 
     private fun start(c: Context) {
+        AutoLink.info(c, "запуск: служба активна=${TranslateService.armed}, разрешение на захват звука=${TranslateService.projectionData != null}")
         val i = Intent(c, TranslateService::class.java).setAction(TranslateService.ACTION_START)
         when {
             TranslateService.armed -> c.startService(i)                      // already foreground: instant, no dialog
