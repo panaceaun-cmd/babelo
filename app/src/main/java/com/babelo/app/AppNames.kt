@@ -3,7 +3,7 @@ package com.babelo.app
 /** Названия четырёх программ в меню выбора — на языке меню пользователя (talk, video, subs, screen, «скоро», «идёт»). Сгенерировано из sv/appnames.py. */
 object AppNames {
     private val N = mapOf(
-        "ru" to listOf("Говорящий переводчик", "Перевод видео", "Озвучка субтитров", "Переводчик экрана", "скоро", "идёт"),
+        "ru" to listOf("Говорящий переводчик", "Перевод видео", "Озвучка субтитров и книг", "Переводчик экрана", "скоро", "идёт"),
         "en" to listOf("Talking Translator", "Video Translation", "Subtitle Voice", "Screen Translator", "soon", "running"),
         "es" to listOf("Traductor parlante", "Traducción de vídeo", "Voz de subtítulos", "Traductor de pantalla", "pronto", "en curso"),
         "de" to listOf("Sprechender Übersetzer", "Videoübersetzung", "Untertitel-Vorlesen", "Bildschirmübersetzer", "bald", "läuft"),
