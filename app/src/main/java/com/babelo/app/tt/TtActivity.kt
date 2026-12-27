@@ -371,14 +371,20 @@ class TtActivity : Activity() {
         dupBtn = Button(this@TtActivity).apply {                           // отдельная функция: выключена (серая) — перевод идёт в обычном режиме; включена — зелёная
             isAllCaps = false; textSize = 14f; minHeight = dp(40); minimumHeight = dp(40)
             setOnClickListener { dupToggle() }
-            setOnLongClickListener { dupEarDialog(); true }
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(8), dp(2), dp(8), dp(4)) }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(8), dp(2), dp(4), dp(4)) }
+        }
+        val dupSet = Button(this@TtActivity).apply {                       // настройки режима: наушники
+            text = "⚙ Наушники"; isAllCaps = false; Pill.style(this, 0); textSize = 13f; minHeight = dp(40); minimumHeight = dp(40)
+            setPadding(dp(12), 0, dp(12), 0)
+            setOnClickListener { dupEarDialog() }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(4), dp(2), dp(8), dp(4)) }
         }
         dupLabel()
         val band = LinearLayout(this).apply {                              // по центру экрана: ряд значков меню и сразу под ним кнопка «Собеседник»
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            addView(tools); addView(dupBtn)
+            addView(tools)
+            addView(LinearLayout(this@TtActivity).apply { gravity = Gravity.CENTER_VERTICAL; addView(dupBtn); addView(dupSet) })
         }
         root.addView(top); root.addView(band); root.addView(bottom)
         TtVol.set(1f); prefs.edit().putInt("tt_vol", 100).apply()          // громкость — боковыми кнопками телефона
@@ -526,7 +532,7 @@ class TtActivity : Activity() {
         override fun src() = langs.indexOf(this@TtActivity.src())
         override fun dst() = langs.indexOf(this@TtActivity.dst())
         override fun micGain() = micMaxGain()
-        override fun headphones() = lecHeadphones()
+        override fun headphones() = prefs.getBoolean("dup_phones", lecHeadphones())
         override fun myEarLeft() = prefs.getBoolean("dup_my_left", true)
         override fun baseDir(): File = File(getExternalFilesDir(null) ?: filesDir, "Conversations")
         override fun tagOf(i: Int) = langs[i].tag.substringBefore('-')
@@ -586,10 +592,35 @@ class TtActivity : Activity() {
         } finally { try { track.stop() } catch (e: Throwable) { }; track.release() }
     }
 
+    /** Окно настроек режима «Собеседник» (как на Windows): галочка «два наушника» и выбор моего наушника. */
     private fun dupEarDialog() {
-        val items = arrayOf("Мой наушник — ЛЕВЫЙ (собеседнику — правый)", "Мой наушник — ПРАВЫЙ (собеседнику — левый)")
-        XD(this).setTitle("Режим «Собеседник»: наушники")
-            .setItems(items) { _, i -> prefs.edit().putBoolean("dup_my_left", i == 0).apply(); note("Сохранено. В мой наушник идёт перевод слов собеседника, в наушник собеседника — перевод моих слов.") }.show()
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(10), dp(20), dp(6)) }
+        col.addView(TextView(this).apply {
+            text = "Программа сама определяет, кто говорит: я или собеседник — по голосу и языку, и переводит сказанное тому, кому нужно."
+            textSize = 14f
+        })
+        val cb = CheckBox(this).apply {
+            text = "У меня два наушника: один я, другой отдаю собеседнику"
+            isChecked = prefs.getBoolean("dup_phones", lecHeadphones()); textSize = 15f
+        }
+        col.addView(cb)
+        col.addView(TextView(this).apply { text = "Мой наушник:"; textSize = 14f; setPadding(dp(32), dp(6), 0, 0) })
+        val rg = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL; setPadding(dp(32), 0, 0, 0) }
+        val rl = RadioButton(this).apply { text = "левый"; id = 101 }
+        val rr = RadioButton(this).apply { text = "правый"; id = 102 }
+        rg.addView(rl); rg.addView(rr)
+        rg.check(if (prefs.getBoolean("dup_my_left", true)) 101 else 102)
+        col.addView(rg)
+        col.addView(TextView(this).apply {
+            text = "В мой наушник идёт перевод слов собеседника, в наушник собеседника — перевод моих слов. Без наушников каждый перевод звучит из динамика сразу после фразы " +
+                "(мои слова — на языке собеседника, его слова — на моём), в это время микрофон не слушает. Раздельная озвучка по наушникам работает с нейроголосом."
+            textSize = 12f; setTextColor(TtTheme.sub); setPadding(0, dp(8), 0, 0)
+        })
+        XD(this).setTitle("👥 Режим «Собеседник»").setView(col)
+            .setPositiveButton("Сохранить") { _, _ ->
+                prefs.edit().putBoolean("dup_phones", cb.isChecked).putBoolean("dup_my_left", rg.checkedRadioButtonId != 102).apply()
+                note("Сохранено.")
+            }.setNegativeButton("Отмена", null).show()
     }
 
     private fun listen(side: Int, retry: Boolean = false) {
