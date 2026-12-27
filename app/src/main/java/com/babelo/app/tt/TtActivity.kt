@@ -356,7 +356,16 @@ class TtActivity : Activity() {
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-            addView(tools); addView(volRow()); addView(botTv); addView(ttsInfo); addView(pb); addView(bar); addView(langRow)
+            addView(tools)
+            dupBtn = Button(this@TtActivity).apply {                       // отдельная функция: выключена — перевод идёт в обычном режиме
+                isAllCaps = false; Pill.style(this, 1); textSize = 14f; minHeight = dp(42); minimumHeight = dp(42)
+                setOnClickListener { dupToggle() }
+                setOnLongClickListener { dupEarDialog(); true }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(8), dp(4), dp(8), dp(2)) }
+            }
+            dupLabel()
+            addView(dupBtn)
+            addView(volRow()); addView(botTv); addView(ttsInfo); addView(pb); addView(bar); addView(langRow)
         }
         root.addView(top); root.addView(bottom)
         // кнопка в правом верхнем углу: текст собеседника перевёрнут (как сидит напротив) или обычный - как удобнее читать
@@ -432,7 +441,124 @@ class TtActivity : Activity() {
         else -> "Ошибка распознавания ($c)."
     }
 
+    // ---------- режим «Собеседник»: один раз запоминаем голоса, дальше слушаем без нажатий ----------
+    private var dup: Duplex? = null
+    private var dupEnroll = -1                       // -1 — не записываем голос; 0 — сейчас говорю я; 1 — сейчас говорит собеседник
+    private lateinit var dupBtn: Button
+
+    private fun dupActive() = dup?.running == true
+
+    private fun dupLabel() { if (::dupBtn.isInitialized) dupBtn.text = if (dupActive() || dupEnroll >= 0) "👥 Собеседник: ВКЛ — нажмите, чтобы выключить" else "👥 Распознавать голос собеседника" }
+
+    private fun dupToggle() {
+        if (dupActive() || dupEnroll >= 0) { dup?.stop(); dupEnroll = -1; dupLabel(); botTv.text = "Режим «Собеседник» выключен. Перевод работает как обычно."; return }
+        if (!whisperReady()) { botTv.text = "Режим «Собеседник» работает с офлайн-распознаванием: скачайте модель (⋮ → ⚙ → Модель офлайн-распознавания)."; return }
+        dup = Duplex(dupHost)
+        dupEnroll = 0; dupLabel()
+        botTv.text = "Шаг 1: нажмите МОЙ микрофон (нижний) и скажите любую фразу."
+        topTv.text = "Собеседник…"
+    }
+
+    /** Запись голоса для отпечатка закончена (вызывается из потока записи). */
+    private fun dupEnrolled(side: Int, pcm: FloatArray) {
+        val d = dup ?: return
+        val p = VoicePrint.compute(pcm)
+        if (p == null) { runOnUiThread { idle(); botTv.text = "Голос не запомнился: говорите дольше и громче, потом нажмите микрофон ещё раз." }; return }
+        d.vp[side] = p
+        runOnUiThread {
+            micFor(side).complete {
+                idle()
+                if (side == 0) { dupEnroll = 1; botTv.text = "Голос запомнен ✓"; topTv.text = "Шаг 2: собеседник нажимает СВОЙ микрофон (верхний) и говорит одну фразу." }
+                else {
+                    dupEnroll = -1; d.start(); dupLabel()
+                    botTv.text = "Слушаю обоих. Говорите — нажимать микрофон больше не нужно."
+                    topTv.text = "Режим «Собеседник» включён"
+                }
+            }
+        }
+    }
+
+    private val dupHost = object : Duplex.Host {
+        override fun asr(samples: FloatArray, lang: Int): Pair<String, String?> = asrBlocking(samples, langs[lang])
+        override fun translate(text: String, from: Int, to: Int) = translateBlocking(text, langs[from], langs[to])
+        override fun identify(text: String): String = try {
+            com.google.android.gms.tasks.Tasks.await(com.google.mlkit.nl.languageid.LanguageIdentification.getClient().identifyLanguage(text), 5, TimeUnit.SECONDS).substringBefore('-')
+        } catch (e: Throwable) { "und" }
+        override fun shown(side: Int, orig: String, tr: String, from: Int, to: Int) { runOnUiThread { show(side, orig, tr, langs[from], langs[to]) } }
+        override fun say(msg: String) { runOnUiThread { ttsInfo.text = msg } }
+        override fun level(v: Float) { }
+        override fun src() = langs.indexOf(this@TtActivity.src())
+        override fun dst() = langs.indexOf(this@TtActivity.dst())
+        override fun micGain() = micMaxGain()
+        override fun headphones() = lecHeadphones()
+        override fun myEarLeft() = prefs.getBoolean("dup_my_left", true)
+        override fun baseDir(): File = File(getExternalFilesDir(null) ?: filesDir, "Conversations")
+        override fun tagOf(i: Int) = langs[i].tag.substringBefore('-')
+        override fun slowText(lang: Int): String = if (langs[lang].tag.startsWith("ru")) "Говорите помедленнее."
+            else (translateBlocking("Говорите помедленнее.", langs.first { it.tag.startsWith("ru") }, langs[lang]) ?: "Please speak slower.")
+        override fun speakPanned(text: String, lang: Int, left: Float, right: Float) = dupSpeak(text, langs[lang], left, right)
+    }
+
+    /** Озвучка с блокировкой до конца; left/right выбирают наушник (нейроголос). Системный голос — в оба уха. */
+    private fun dupSpeak(text: String, l: Lang, left: Float, right: Float) {
+        if (text.isBlank() || TtVol.gain <= 0.001f) return
+        val n = neural; val v = selectedVoice(l)
+        if (prefs.getString("tts", "neural") == "neural" && n != null && v != null && voiceReady(v)) {
+            try {
+                val samples = synchronized(neuralLock) {
+                    if (loadedModel != v.model) {
+                        if (!n.load(voiceDir(v).absolutePath)) throw Exception("файлы голоса не найдены")
+                        loadedModel = v.model
+                    }
+                    n.synth(text, 1.0f)
+                }
+                if (samples.isEmpty()) return
+                playStereo(samples, n.sampleRate(), left * TtVol.gain, right * TtVol.gain)
+                return
+            } catch (e: Throwable) { runOnUiThread { ttsInfo.text = "Нейроголос: ${e.message}" } }
+        }
+        val t = tts
+        if (t != null && ttsReady) {
+            t.setLanguage(Locale.forLanguageTag(l.tag))
+            t.speak(text, TextToSpeech.QUEUE_FLUSH, ttsParams(), "dup")
+            Thread.sleep(300)
+            var g = 0
+            while (t.isSpeaking && g < 300) { Thread.sleep(100); g++ }
+        }
+    }
+
+    private fun playStereo(mono: FloatArray, rate: Int, left: Float, right: Float) {
+        val pcm = ShortArray(mono.size * 2)
+        for (i in mono.indices) {
+            val v = mono[i].coerceIn(-1f, 1f)
+            pcm[2 * i] = (v * left * 32767f).toInt().toShort()
+            pcm[2 * i + 1] = (v * right * 32767f).toInt().toShort()
+        }
+        val track = android.media.AudioTrack.Builder()
+            .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
+            .setBufferSizeInBytes(pcm.size * 2).setTransferMode(android.media.AudioTrack.MODE_STATIC).build()
+        try {
+            track.write(pcm, 0, pcm.size)
+            track.play()
+            val frames = mono.size
+            var guard = 0
+            while (track.playbackHeadPosition < frames - 200 && guard < 1500) { Thread.sleep(40); guard++ }
+            Thread.sleep(150)
+        } finally { try { track.stop() } catch (e: Throwable) { }; track.release() }
+    }
+
+    private fun dupEarDialog() {
+        val items = arrayOf("Мой наушник — ЛЕВЫЙ (собеседнику — правый)", "Мой наушник — ПРАВЫЙ (собеседнику — левый)")
+        XD(this).setTitle("Режим «Собеседник»: наушники")
+            .setItems(items) { _, i -> prefs.edit().putBoolean("dup_my_left", i == 0).apply(); note("Сохранено. В мой наушник идёт перевод слов собеседника, в наушник собеседника — перевод моих слов.") }.show()
+    }
+
     private fun listen(side: Int, retry: Boolean = false) {
+        if (dupActive()) { botTv.text = "Идёт режим «Собеседник»: микрофоны нажимать не нужно. Чтобы выключить — кнопка «Собеседник»."; return }
+        if (dupEnroll >= 0 && side != dupEnroll) { botTv.text = if (dupEnroll == 0) "Сначала нажмите МОЙ микрофон (нижний)." else "Теперь пусть собеседник нажмёт СВОЙ микрофон (верхний)."; return }
         if (listeningSide == side) { if (recording) recording = false else rec?.stopListening(); return }
         if (listeningSide != -1) return
         if (!retry) { retryLeft = 1; asrNote = "" }
@@ -442,7 +568,7 @@ class TtActivity : Activity() {
         }
         val a = if (side == 0) src() else dst()
         val b = if (side == 0) dst() else src()
-        if (useOffline()) { listenOffline(side, a, b); return }
+        if (useOffline() || dupEnroll >= 0) { listenOffline(side, a, b); return }
         if (prefs.getBoolean("sys", false)) {
             dlgSide = side; dlgA = a; dlgB = b
             val di = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -851,6 +977,7 @@ class TtActivity : Activity() {
             }
             val gain = minOf(8f, 0.8f / peak)
             if (gain > 1.2f) for (i in 0 until n) buf[i] = buf[i] * gain
+            if (dupEnroll == side) { dupEnrolled(side, buf.copyOf(n)); return@thread }      // запоминаем голос, а не переводим
             val f = File(cacheDir, "asr_in.f32")
             try {
                 val bb = java.nio.ByteBuffer.allocate(n * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
