@@ -316,6 +316,11 @@ class TtActivity : Activity() {
             addView(icon("🎙", TEAL) { showDictaphone() })
             addView(icon("✕", TEAL) { clearAll() })                      // метла - в ряду значков
             addView(icon("⚙", TtTheme.sub) { showSettings() })
+            addView(Button(this@TtActivity).apply {                       // красная кнопка: полностью закрыть программу
+                text = "✖"; Pill.style(this, 4); minHeight = dp(38); minimumHeight = dp(38); minWidth = dp(44); textSize = 14f
+                setPadding(dp(10), 0, dp(10), 0)
+                setOnClickListener { com.babelo.app.FullClose.run(applicationContext); finishAndRemoveTask() }
+            })
         }
         botTv = TextView(this).apply {
             textSize = 20f; setTextColor(TtTheme.text); gravity = Gravity.CENTER; text = "Нажмите микрофон"
@@ -749,6 +754,17 @@ class TtActivity : Activity() {
     }
 
     // проверка: распознанный текст должен быть в алфавите нужного языка (иначе это «бред» модели)
+    /** Фраза на языке, НА КОТОРЫЙ переводим лекцию (комментарий слушателя, не лектор): не переводить, не озвучивать, не записывать. */
+    private fun lecIsComment(text: String, srcL: Lang): Boolean {
+        val dstTag = lecDst.tag.substringBefore('-'); val srcTag = srcL.tag.substringBefore('-')
+        if (dstTag == srcTag || text.length < 12) return false
+        return try {
+            val id = com.google.android.gms.tasks.Tasks.await(
+                com.google.mlkit.nl.languageid.LanguageIdentification.getClient().identifyLanguage(text), 5, TimeUnit.SECONDS)
+            id.substringBefore('-') == dstTag
+        } catch (e: Throwable) { false }
+    }
+
     private fun scriptOk(text: String, lang: String): Boolean {
         var cyr = 0; var lat = 0; var other = 0
         for (ch in text) {
@@ -1721,6 +1737,7 @@ class TtActivity : Activity() {
             if (res.second != null) { lecSay("Ошибка распознавания: " + res.second); continue }
             val t = res.first.trim()
             if (t.length < 2 || !scriptOk(t, srcL.tag.substringBefore('-')) || lecIsEcho(t)) continue
+            if (lecIsComment(t, srcL)) { lecSay("Пропускаю комментарий на языке перевода — записывается только лектор"); continue }
             if (buf.isNotEmpty() && bufLang.tag != srcL.tag) flushBuf()
             if (buf.isEmpty()) { bufStart = cap.startMs; bufLang = srcL } else buf.append(' ')
             buf.append(t)

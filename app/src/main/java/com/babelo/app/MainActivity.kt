@@ -512,7 +512,13 @@ class MainActivity : Activity() {
         val mb = mapOf("tiny" to 75, "base" to 145, "small" to 370, "turbo" to 1000)[size] ?: 400
         val t = Cfg.targetLang(this)
         val parts = ArrayList<String>()
-        if (!ModelStore.whisperReady(this) || size != Cfg.whisper(this)) parts += "• распознавание речи «" + Hardware.label(size) + "» (≈$mb МБ)"
+        val bigMissing = !ModelStore.whisperReady(this) || size != Cfg.whisper(this)
+        if (!bigMissing) {                                                   // всё крупное уже скачано: без окна, голос и языковой пакет докачаются сами в фоне
+            val e = p.edit().putBoolean("offline", true).putString("whisper", size)
+            ModelStore.voicesFor(t).firstOrNull()?.let { v -> if (!p.contains("voice_$t")) e.putString("voice_$t", v.id) }
+            e.apply(); render(); autoDownload(whisper = true); return
+        }
+        if (bigMissing) parts += "• распознавание речи «" + Hardware.label(size) + "» (≈$mb МБ)"
         parts += "• языковые пакеты перевода (≈30 МБ на язык)"
         ModelStore.voicesFor(t).firstOrNull()?.let { parts += "• голос Piper «" + it.label + "» (≈60 МБ)" }
         android.app.AlertDialog.Builder(this).setTitle("Офлайн-режим")
@@ -599,7 +605,10 @@ class MainActivity : Activity() {
         } else if (!updChecked && p.getBoolean("auto_update", true)) { updChecked = true; Updater.autoCheck(this) }   // один раз за запуск
     }
 
-    override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i) }
+    override fun onNewIntent(i: Intent) {
+        super.onNewIntent(i); setIntent(i)
+        if (i.action == Intent.ACTION_MAIN && !i.getBooleanExtra("consent", false) && ::p.isInitialized) { page = "home"; runCatching { render() } }   // нажали значок: всегда меню 4 программ
+    }
 
     private fun refreshInfo() {
         val v = info ?: return

@@ -17,6 +17,7 @@ object SubtitleOverlay {
     private var hideTask: Runnable? = null
     /** false = nothing may appear on screen (set while translation is off). */
     @Volatile var enabled = false
+    private var tickTask: Runnable? = null
 
     fun show(ctx: Context, text: String, autoHideMs: Long = 0, force: Boolean = false) = h.post {
         if (!enabled && !force) return@post
@@ -34,6 +35,16 @@ object SubtitleOverlay {
         }
         v.text = text
         v.textSize = Cfg.p(ctx).getInt("sub_size", 20).toFloat()
+        tickTask?.let { h.removeCallbacks(it) }; tickTask = null
+        if (text.startsWith("⏳") || text.startsWith("🔄")) {                 // долгий этап: секундомер, чтобы было видно — программа работает, ждите
+            val t0 = System.currentTimeMillis()
+            val tk = object : Runnable { override fun run() {
+                val el = ((System.currentTimeMillis() - t0) / 1000).toInt()
+                if (el >= 3) view?.text = text + "\n(идёт $el с — программа работает, ничего не нажимайте)"
+                h.postDelayed(this, 1000)
+            } }
+            tickTask = tk; h.postDelayed(tk, 1000)
+        }
         hideTask?.let { h.removeCallbacks(it) }
         if (autoHideMs > 0) { hideTask = Runnable { hide(ctx) }; h.postDelayed(hideTask!!, autoHideMs) }
     }
@@ -52,6 +63,7 @@ object SubtitleOverlay {
     }
 
     fun hide(ctx: Context) = h.post {
+        tickTask?.let { h.removeCallbacks(it) }; tickTask = null
         view?.let { ctx.getSystemService(WindowManager::class.java).removeView(it); view = null }
     }
 }

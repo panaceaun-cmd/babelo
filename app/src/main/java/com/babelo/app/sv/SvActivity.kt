@@ -301,6 +301,11 @@ class SvActivity : ComponentActivity() {
             setOnClickListener { com.babelo.app.Launcher.show(applicationContext); finish() }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
+        root.addView(Button(this).apply {                                  // красная кнопка: полностью закрыть программу
+            text = "✖ Полное закрытие программы"; isAllCaps = false; Pill.style(this, 4)
+            setOnClickListener { com.babelo.app.FullClose.run(applicationContext); finishAndRemoveTask() }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
         // закладки
         val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val labels = listOf("🏠 " + getString(R.string.sec_actions), "🌐 " + getString(R.string.sec_lang),

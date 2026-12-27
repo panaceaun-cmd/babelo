@@ -86,6 +86,7 @@ class StActivity : ComponentActivity() {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) } }
         root.addView(btn("▶ Запустить ScreenTranslator", 1) { save(); start() })
         root.addView(btn("◀ Назад в меню 4 программ", 5) { finish(); Launcher.show(applicationContext) })
+        root.addView(btn("✖ Полное закрытие программы", 4) { com.babelo.app.FullClose.run(applicationContext); finishAndRemoveTask() })
         if (ScreenTranslatorService.active)
             root.addView(btn("✖ Выключить ScreenTranslator", 4) {
                 startService(Intent(this, ScreenTranslatorService::class.java).setAction("STOP")); Toast.makeText(this, "Выключено", Toast.LENGTH_SHORT).show() })
