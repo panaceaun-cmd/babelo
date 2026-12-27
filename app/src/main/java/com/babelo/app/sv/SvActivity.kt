@@ -311,15 +311,17 @@ class SvActivity : ComponentActivity() {
         val labels = listOf("🏠 " + getString(R.string.sec_actions), "🌐 " + getString(R.string.sec_lang),
             "🔊 " + getString(R.string.sec_options), "🎬 " + getString(R.string.sec_subs), "🖼 " + getString(R.string.sec_area), "🔄")
         for (i in labels.indices) {
-            val t = TextView(this).apply {
-                text = labels[i]; textSize = 15f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-                maxLines = 1; setPadding(dp(14), dp(12), dp(14), dp(12))
+            val t = TextView(this).apply {                                  // все закладки сразу на экране: значок сверху, подпись снизу, без прокрутки в сторону
+                val sp = labels[i].indexOf(' ')
+                text = if (sp > 0) labels[i].substring(0, sp) + "\n" + labels[i].substring(sp + 1) else labels[i]
+                textSize = 11f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                maxLines = 2; setPadding(dp(2), dp(8), dp(2), dp(8))
                 setOnClickListener { selectTab(i) }
             }
             tabViews.add(t)
-            tabRow.addView(t, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(4) })
+            tabRow.addView(t, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = if (i < labels.size - 1) dp(3) else 0 })
         }
-        root.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(tabRow) }, lp(14))
+        root.addView(tabRow, lp(14))
         root.addView(View(this).apply { setBackgroundColor(pSel) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(3)))
         for (i in labels.indices) {
             val pg = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
