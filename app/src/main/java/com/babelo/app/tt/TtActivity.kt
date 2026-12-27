@@ -285,21 +285,26 @@ class TtActivity : Activity() {
         val micRes = resources.getIdentifier("tt_mic", "drawable", packageName)
         micTop = MicView(this, 84, 54, micRes).apply { setOnClickListener { listen(1) } }
         topTv = TextView(this).apply {
-            textSize = 22f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; text = "Собеседник…"
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; text = "Собеседник…"
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             setOnClickListener { inlineEdit(false) }                      // нажмите на текст — правка прямо на месте
+        }
+        topScroll = ScrollView(this).apply {                              // весь текст собеседника можно листать
+            isFillViewport = true; isVerticalScrollBarEnabled = true
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            addView(topTv)
         }
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
             background = TtTheme.panel(::dp); rotation = 180f; setPadding(dp(16), dp(16), dp(16), dp(8))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-            addView(LinearLayout(this@TtActivity).apply {                   // [🔊 озвучить] [микрофон] [пусто в размер кнопки] — микрофон по центру
+            addView(topScroll)                                              // текст сверху, а ряд [🔊 микрофон ⧉] — внизу панели собеседника (панель перевёрнута: у него это низ экрана, как у меня)
+            addView(LinearLayout(this@TtActivity).apply {
                 gravity = Gravity.CENTER
                 addView(circle("🔊", LIGHT, 60) { speak(topText, dst()) })
                 addView(micTop)
-                addView(circle("⧉", LIGHT, 60) { copy(topText) })           // копировать - справа от микрофона
+                addView(circle("⧉", LIGHT, 60) { copy(topText) })
             })
-            addView(topTv)
         }
 
         // нижняя половина
@@ -323,10 +328,15 @@ class TtActivity : Activity() {
             })
         }
         botTv = TextView(this).apply {
-            textSize = 20f; setTextColor(TtTheme.text); gravity = Gravity.CENTER; text = "Нажмите микрофон"
+            textSize = 18f; setTextColor(TtTheme.text); gravity = Gravity.CENTER; text = "Нажмите микрофон"
             setPadding(dp(16), 0, dp(16), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             setOnClickListener { inlineEdit(true) }
+        }
+        botScroll = ScrollView(this).apply {                              // весь мой текст можно листать
+            isFillViewport = true; isVerticalScrollBarEnabled = true
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            addView(botTv)
         }
         ttsInfo = TextView(this).apply {
             textSize = 12f; setTextColor(TtTheme.sub); gravity = Gravity.CENTER; text = ""
@@ -356,18 +366,23 @@ class TtActivity : Activity() {
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-            addView(tools)
-            dupBtn = Button(this@TtActivity).apply {                       // отдельная функция: выключена — перевод идёт в обычном режиме
-                isAllCaps = false; Pill.style(this, 1); textSize = 14f; minHeight = dp(42); minimumHeight = dp(42)
-                setOnClickListener { dupToggle() }
-                setOnLongClickListener { dupEarDialog(); true }
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(8), dp(4), dp(8), dp(2)) }
-            }
-            dupLabel()
-            addView(dupBtn)
-            addView(volRow()); addView(botTv); addView(ttsInfo); addView(pb); addView(bar); addView(langRow)
+            addView(botScroll); addView(ttsInfo); addView(pb); addView(bar); addView(langRow)
         }
-        root.addView(top); root.addView(bottom)
+        dupBtn = Button(this@TtActivity).apply {                           // отдельная функция: выключена (серая) — перевод идёт в обычном режиме; включена — зелёная
+            isAllCaps = false; textSize = 14f; minHeight = dp(40); minimumHeight = dp(40)
+            setOnClickListener { dupToggle() }
+            setOnLongClickListener { dupEarDialog(); true }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(8), dp(2), dp(8), dp(4)) }
+        }
+        dupLabel()
+        val band = LinearLayout(this).apply {                              // по центру экрана: ряд значков меню и сразу под ним кнопка «Собеседник»
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            addView(tools); addView(dupBtn)
+        }
+        root.addView(top); root.addView(band); root.addView(bottom)
+        TtVol.set(1f); prefs.edit().putInt("tt_vol", 100).apply()          // громкость — боковыми кнопками телефона
+        volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         // кнопка в правом верхнем углу: текст собеседника перевёрнут (как сидит напротив) или обычный - как удобнее читать
         top.rotation = if (prefs.getBoolean("flip_top", true)) 180f else 0f
         val flipBtn = (iconView("⇄", dp(44), dp(44), dp(5)) ?: TextView(this).apply { text = "⇅"; textSize = 22f; gravity = Gravity.CENTER }).apply {
@@ -445,15 +460,27 @@ class TtActivity : Activity() {
     private var dup: Duplex? = null
     private var dupEnroll = -1                       // -1 — не записываем голос; 0 — сейчас говорю я; 1 — сейчас говорит собеседник
     private lateinit var dupBtn: Button
+    private lateinit var topScroll: ScrollView
+    private lateinit var botScroll: ScrollView
+    private val dupLogBot = StringBuilder()
+    private val dupLogTop = StringBuilder()
 
     private fun dupActive() = dup?.running == true
 
-    private fun dupLabel() { if (::dupBtn.isInitialized) dupBtn.text = if (dupActive() || dupEnroll >= 0) "👥 Собеседник: ВКЛ — нажмите, чтобы выключить" else "👥 Распознавать голос собеседника" }
+    private fun dupLabel() {
+        if (!::dupBtn.isInitialized) return
+        val on = dupActive() || dupEnroll >= 0
+        dupBtn.text = if (on) "👥 Собеседник: ВКЛ (нажмите — выключить)" else "👥 Распознавать голос собеседника"
+        com.babelo.app.Pill.style(dupBtn, if (on) 1 else 5)                    // выключена — серая, включена — зелёная
+        dupBtn.setTextColor(Color.WHITE)
+        dupBtn.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+    }
 
     private fun dupToggle() {
         if (dupActive() || dupEnroll >= 0) { dup?.stop(); dupEnroll = -1; dupLabel(); botTv.text = "Режим «Собеседник» выключен. Перевод работает как обычно."; return }
         if (!whisperReady()) { botTv.text = "Режим «Собеседник» работает с офлайн-распознаванием: скачайте модель (⋮ → ⚙ → Модель офлайн-распознавания)."; return }
         dup = Duplex(dupHost)
+        dupLogBot.setLength(0); dupLogTop.setLength(0)
         dupEnroll = 0; dupLabel()
         botTv.text = "Шаг 1: нажмите МОЙ микрофон (нижний) и скажите любую фразу."
         topTv.text = "Собеседник…"
@@ -484,7 +511,16 @@ class TtActivity : Activity() {
         override fun identify(text: String): String = try {
             com.google.android.gms.tasks.Tasks.await(com.google.mlkit.nl.languageid.LanguageIdentification.getClient().identifyLanguage(text), 5, TimeUnit.SECONDS).substringBefore('-')
         } catch (e: Throwable) { "und" }
-        override fun shown(side: Int, orig: String, tr: String, from: Int, to: Int) { runOnUiThread { show(side, orig, tr, langs[from], langs[to]) } }
+        override fun shown(side: Int, orig: String, tr: String, from: Int, to: Int) {
+            runOnUiThread {
+                show(side, orig, tr, langs[from], langs[to])                // в историю
+                // ленты разговора: у меня — мои слова и перевод слов собеседника, у собеседника — его слова и перевод моих; листаются
+                if (side == 0) { dupLogBot.append("🗣 ").append(orig).append("\n\n"); dupLogTop.append("🌐 ").append(tr).append("\n\n") }
+                else { dupLogTop.append("🗣 ").append(orig).append("\n\n"); dupLogBot.append("🌐 ").append(tr).append("\n\n") }
+                botTv.text = dupLogBot.toString().trim(); topTv.text = dupLogTop.toString().trim()
+                botScroll.post { botScroll.fullScroll(View.FOCUS_DOWN) }; topScroll.post { topScroll.fullScroll(View.FOCUS_DOWN) }
+            }
+        }
         override fun say(msg: String) { runOnUiThread { ttsInfo.text = msg } }
         override fun level(v: Float) { }
         override fun src() = langs.indexOf(this@TtActivity.src())
