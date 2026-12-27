@@ -103,6 +103,7 @@ class TranslateService : Service() {
         return "b"
     }
     private fun notif(text: String) = Notification.Builder(this, channel()).setSmallIcon(R.drawable.ic_tile)
+        .setContentIntent(PendingIntent.getActivity(this, 12, Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         .setContentTitle("Super Translation Panacea").setContentText(text).setOngoing(true).build()
     private fun updateNotif(text: String) =
         runCatching { getSystemService(NotificationManager::class.java).notify(1, notif(text)) }
