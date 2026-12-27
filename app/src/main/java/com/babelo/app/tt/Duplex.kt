@@ -113,7 +113,7 @@ object VoicePrint {
         val d = NCEP - 1
         val mean = DoubleArray(d); val sd = DoubleArray(d)
         for (c in cep) for (i in 0 until d) mean[i] += c[i]
-        for (i in 0 until d) mean[i] /= cep.size
+        for (i in 0 until d) mean[i] = mean[i] / cep.size.toDouble()
         for (c in cep) for (i in 0 until d) { val t = c[i] - mean[i]; sd[i] += t * t }
         for (i in 0 until d) sd[i] = Math.sqrt(sd[i] / cep.size)
         val f0 = if (f0s.size >= 4) f0s.sorted()[f0s.size / 2] else 0.0
