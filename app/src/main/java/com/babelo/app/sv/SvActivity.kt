@@ -188,8 +188,8 @@ class SvActivity : ComponentActivity() {
 
     private fun bigButton(box: LinearLayout, text: String, color: Int, hintText: String?, onClick: () -> Unit) {
         val b = Button(this).apply {
-            this.text = text; isAllCaps = false; setTextColor(Color.WHITE); textSize = 18f
-            setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)); minHeight = dp(62); minimumHeight = dp(62)
+            this.text = text; isAllCaps = false; setTextColor(Color.WHITE); textSize = 16f; setPadding(dp(22), dp(12), dp(22), dp(12))
+            setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD)); minHeight = dp(64); minimumHeight = dp(64)
             setShadowLayer(dp(2).toFloat(), 0f, dp(1).toFloat(), Color.argb(200, 0, 0, 0))
             background = Pill.drawable(resources.displayMetrics.density, pillIdx(color))
             stateListAnimator = null
@@ -307,21 +307,26 @@ class SvActivity : ComponentActivity() {
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         // закладки
-        val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val labels = listOf("🏠 " + getString(R.string.sec_actions), "🌐 " + getString(R.string.sec_lang),
-            "🔊 " + getString(R.string.sec_options), "🎬 " + getString(R.string.sec_subs), "🖼 " + getString(R.string.sec_area), "🔄")
-        for (i in labels.indices) {
-            val t = TextView(this).apply {                                  // все закладки сразу на экране: значок сверху, подпись снизу, без прокрутки в сторону
-                val sp = labels[i].indexOf(' ')
-                text = if (sp > 0) labels[i].substring(0, sp) + "\n" + labels[i].substring(sp + 1) else labels[i]
-                textSize = 11f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-                maxLines = 2; setPadding(dp(2), dp(8), dp(2), dp(8))
-                setOnClickListener { selectTab(i) }
+        val tabRow = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }       // 2 ряда по 3 крупные закладки: все видны сразу, текст целиком
+        val labels = listOf(getString(R.string.sec_actions), getString(R.string.sec_lang),
+            getString(R.string.sec_options), getString(R.string.sec_subs), getString(R.string.sec_area), "Обновить")
+            .map { it.replace(Regex("^[^\\p{L}]+"), "") }                                  // без значков-эмодзи в названии закладки
+        for (r in 0..1) {
+            val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (c in 0..2) {
+                val i = r * 3 + c
+                val t = TextView(this).apply {
+                    text = labels[i]; textSize = 14f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                    maxLines = 1; minHeight = dp(50); setPadding(dp(4), dp(6), dp(4), dp(6))
+                    setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)   // длинное слово само уменьшится, но не обрежется
+                    setOnClickListener { selectTab(i) }
+                }
+                tabViews.add(t)
+                line.addView(t, LinearLayout.LayoutParams(0, dp(50), 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
             }
-            tabViews.add(t)
-            tabRow.addView(t, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = if (i < labels.size - 1) dp(3) else 0 })
+            tabRow.addView(line, LinearLayout.LayoutParams(-1, -2))
         }
-        root.addView(tabRow, lp(14))
+        root.addView(tabRow, lp(10))
         root.addView(View(this).apply { setBackgroundColor(pSel) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(3)))
         for (i in labels.indices) {
             val pg = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
