@@ -43,6 +43,8 @@
     <service android:name=".sv.SubtitleService" android:exported="false" android:foregroundServiceType="mediaProjection"/>
     <activity android:name=".st.StActivity" android:exported="false" android:label="ScreenTranslator"
       android:theme="@android:style/Theme.Material.NoActionBar"/>
+    <activity android:name=".st.PhotoActivity" android:exported="false" android:label="Фото: перевод текста"
+      android:theme="@android:style/Theme.Material.NoActionBar" android:configChanges="orientation|screenSize|keyboardHidden"/>
     <service android:name=".st.ScreenTranslatorService" android:exported="false" android:foregroundServiceType="mediaProjection"/>
     <service android:name=".sv.OverlayOcrService" android:exported="false" android:foregroundServiceType="mediaProjection"/>
     <provider android:name="androidx.core.content.FileProvider" android:authorities="com.babelo.app.updates"

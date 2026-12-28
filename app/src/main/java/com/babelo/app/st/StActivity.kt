@@ -58,7 +58,7 @@ class StActivity : ComponentActivity() {
             LinearLayout.LayoutParams(-1, -2))
         fun label(t: String, bold: Boolean = false, size: Float = 14f, col: Int = Color.WHITE) = TextView(this).apply {
             text = t; textSize = size; setTextColor(col); if (bold) typeface = Typeface.DEFAULT_BOLD; setPadding(0, dp(10), 0, dp(2)) }
-        root.addView(label("Перевод всего текста на экране: 📸 снимок или ▶ живой перевод поверх любого приложения. Распознавание — на телефоне, перевод — Google, без интернета — встроенный.", false, 13f, Color.rgb(170, 190, 235)))
+        root.addView(label("Перевод всего текста: 📷 фото с камеры или из галереи, либо панель вверху экрана — «Распознать» (снимок экрана) и «Перевод» (живой, поверх любого приложения). Распознавание — на телефоне, перевод — Google, без интернета — встроенный.", false, 13f, Color.rgb(170, 190, 235)))
         root.addView(label("Языки текста на экране (до трёх)", true))
         val names = LANGS.map { it.name }
         val sps = ArrayList<Spinner>()
@@ -84,7 +84,9 @@ class StActivity : ComponentActivity() {
         root.addView(label("Офлайн-перевод работает между 59 языками (через английский). Модели выбранных языков скачиваются один раз при запуске (около 30 МБ на язык) и дальше работают без интернета.", false, 12f, Color.rgb(170, 190, 235)))
         fun btn(t: String, idx: Int, f: () -> Unit) = Button(this).apply { text = t; isAllCaps = false; textSize = 16f; Pill.style(this, idx); setOnClickListener { f() }
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) } }
-        root.addView(btn("▶ Запустить ScreenTranslator", 1) { save(); start() })
+        root.addView(btn("📷 Сфотографировать текст и перевести", 1) { save(); startActivity(Intent(this, PhotoActivity::class.java).putExtra("camera", true)) })
+        root.addView(btn("🖼 Перевести фото из галереи", 0) { save(); startActivity(Intent(this, PhotoActivity::class.java).putExtra("gallery", true)) })
+        root.addView(btn("▶ Запустить панель на экране (маленькое меню вверху: Перевод, Распознать, 📷, Меню)", 1) { save(); start() })
         root.addView(btn("◀ Назад в меню 4 программ", 5) { finish(); Launcher.show(applicationContext) })
         root.addView(btn("✖ Полное закрытие программы", 4) { com.babelo.app.FullClose.run(applicationContext); finishAndRemoveTask() })
         if (ScreenTranslatorService.active)
