@@ -569,12 +569,12 @@ class ScreenTranslatorService : Service() {
         try {
             items = ocrPass(api, bmp, 1f, bmp)
             val hs = items.map { it.rect.height() }.sorted()
-            val med = if (hs.isEmpty()) 0 else hs[hs.size / 2]
+            val med = if (hs.isEmpty()) 0 else hs[hs.size / 4]          // нижняя четверть: мелкие подписи рядом с крупными заголовками тоже увеличиваем
             // мелкий шрифт (или почти ничего не найдено): Tesseract читает лучше буквы высотой от ~25 пикселей - увеличиваем кадр и читаем ещё раз
-            if (items.size < 3 || med < 24) {
-                var k = if (med > 0) 28f / med else 2f
-                k = k.coerceIn(1.5f, 3f)
-                k = minOf(k, 4200f / maxOf(bmp.width, bmp.height))
+            if (items.size < 3 || med < 26) {
+                var k = if (med > 0) 30f / med else 2f
+                k = k.coerceIn(1.5f, 3.5f)
+                k = minOf(k, 4800f / maxOf(bmp.width, bmp.height))
                 if (k >= 1.3f) {
                     val big = Bitmap.createBitmap((bmp.width * k).toInt(), (bmp.height * k).toInt(), Bitmap.Config.ARGB_8888)
                     val pt = Paint(Paint.FILTER_BITMAP_FLAG).apply {
