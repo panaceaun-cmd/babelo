@@ -222,46 +222,128 @@ class PhotoActivity : ComponentActivity() {
         return out
     }
 
-    private fun process(b: Bitmap) {
+    /** Наклон строк текста (фото экрана редко снято ровно): ищем угол, при котором строки лучше всего ложатся в горизонтальные полосы. */
+    private fun skewAngle(b: Bitmap): Float {
+        val s = minOf(1f, 700f / maxOf(b.width, b.height))
+        val sm = Bitmap.createScaledBitmap(b, maxOf(1, (b.width * s).toInt()), maxOf(1, (b.height * s).toInt()), true)
+        val w = sm.width; val h = sm.height
+        val px = IntArray(w * h); sm.getPixels(px, 0, w, 0, 0, w, h); sm.recycle()
+        val g = IntArray(w * h) { (Color.red(px[it]) * 3 + Color.green(px[it]) * 6 + Color.blue(px[it])) / 10 }
+        val r = 6
+        val xs = ArrayList<Int>(); val ys = ArrayList<Int>()
+        for (y in r until h - r step 2) for (x in r until w - r step 2) {
+            val i = y * w + x
+            val loc = (g[i - r] + g[i + r] + g[i - r * w] + g[i + r * w]) / 4
+            if (g[i] < loc - 28) { xs.add(x); ys.add(y) }
+        }
+        if (xs.size < 200) return 0f
+        var best = 0f; var bestScore = -1.0
+        var a = -10f
+        while (a <= 10.01f) {
+            val rad = Math.toRadians(a.toDouble()); val sn = Math.sin(rad); val cs = Math.cos(rad)
+            val bins = IntArray(h + w + 2); val off = w
+            for (i in xs.indices) { val yy = (ys[i] * cs - xs[i] * sn).toInt() + off; if (yy in bins.indices) bins[yy]++ }
+            var sc = 0.0; for (v in bins) sc += v.toDouble() * v
+            if (sc > bestScore) { bestScore = sc; best = a }
+            a += 0.5f
+        }
+        return best
+    }
+
+    /** Чёрно-белая картинка с порогом по местной яркости: блик или тень на части снимка не съедают текст. Увеличена в k раз. */
+    private fun adaptive(src: Bitmap, k: Float): Bitmap {
+        val big = Bitmap.createScaledBitmap(src, (src.width * k).toInt(), (src.height * k).toInt(), true)
+        val w = big.width; val h = big.height
+        val px = IntArray(w * h); big.getPixels(px, 0, w, 0, 0, w, h)
+        val g = ByteArray(w * h) { ((Color.red(px[it]) * 3 + Color.green(px[it]) * 6 + Color.blue(px[it])) / 10).toByte() }
+        val r = maxOf(12, (22 * k).toInt())
+        val hb = ByteArray(w * h)
+        for (y in 0 until h) {                                   // среднее по строке в окне
+            var sum = 0; val row = y * w
+            for (x in 0 until minOf(r, w)) sum += g[row + x].toInt() and 255
+            for (x in 0 until w) {
+                val add = x + r; val rem = x - r - 1
+                if (add < w) sum += g[row + add].toInt() and 255
+                if (rem >= 0) sum -= g[row + rem].toInt() and 255
+                val cnt = minOf(w - 1, x + r) - maxOf(0, x - r) + 1
+                hb[row + x] = (sum / cnt).toByte()
+            }
+        }
+        val col = IntArray(w)                                    // среднее по столбцу
+        for (y in 0 until minOf(r, h)) for (x in 0 until w) col[x] += hb[y * w + x].toInt() and 255
+        for (y in 0 until h) {
+            val add = y + r; val rem = y - r - 1
+            if (add < h) for (x in 0 until w) col[x] += hb[add * w + x].toInt() and 255
+            if (rem >= 0) for (x in 0 until w) col[x] -= hb[rem * w + x].toInt() and 255
+            val cnt = minOf(h - 1, y + r) - maxOf(0, y - r) + 1
+            for (x in 0 until w) {
+                val i = y * w + x
+                val mean = col[x] / cnt
+                px[i] = if ((g[i].toInt() and 255) < mean * 0.9f - 3) Color.BLACK else Color.WHITE
+            }
+        }
+        big.setPixels(px, 0, w, 0, 0, w, h)
+        return big
+    }
+
+    private fun process(b0: Bitmap) {
         val api = ensureTess() ?: return
         api.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
-        setStatus("⏳ РАСПОЗНАЮ текст — проход 1 из 2…")
+        setStatus("⏳ Выравниваю наклон снимка…")
+        var b = b0
+        val ang = try { skewAngle(b0) } catch (e: Throwable) { 0f }
+        if (Math.abs(ang) >= 0.5f) {
+            b = Bitmap.createBitmap(b0, 0, 0, b0.width, b0.height, Matrix().apply { postRotate(-ang) }, true)
+            main.post { photoView.setData(b, emptyList(), true) }
+        }
+        setStatus("⏳ РАСПОЗНАЮ текст — проход 1 из 3…")
         var res = StOcr.ocrPass(api, b, 1f, b, 15f, 25f)
         val hs = res.map { it.rect.height() }.sorted()
         val med = if (hs.isEmpty()) 0 else hs[hs.size / 4]
-        var k = if (med in 1..29) 32f / med else 1f
-        k = minOf(k.coerceIn(1f, 3.5f), 4800f / maxOf(b.width, b.height)).coerceAtLeast(1f)
-        setStatus("⏳ РАСПОЗНАЮ текст — проход 2 из 2 (увеличиваю ×${"%.1f".format(k)} и повышаю контраст)…")
+        var k = if (med in 1..31) 34f / med else 1f
+        k = minOf(k.coerceIn(1f, 3.5f), 4200f / maxOf(b.width, b.height)).coerceAtLeast(1f)
+        setStatus("⏳ РАСПОЗНАЮ текст — проход 2 из 3 (увеличиваю ×${"%.1f".format(k)}, контраст)…")
         val enh = enhance(b, k)
+        try { res = StOcr.mergePasses(res, StOcr.ocrPass(api, enh, k, b, 15f, 25f)) } finally { enh.recycle() }
+        setStatus("⏳ РАСПОЗНАЮ текст — проход 3 из 3 (убираю блики и тени)…")
         try {
-            res = StOcr.mergePasses(res, StOcr.ocrPass(api, enh, k, b, 15f, 25f))
-            if (res.isEmpty()) {
-                setStatus("⏳ РАСПОЗНАЮ текст — ещё одна попытка (построчно)…")
-                api.pageSegMode = TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT
-                res = StOcr.ocrPass(api, enh, k, b, 10f, 15f)
-            }
-        } finally { enh.recycle() }
-        if (res.isEmpty()) {
+            val bin = adaptive(b, k)
+            try { res = StOcr.mergePasses(res, StOcr.ocrPass(api, bin, k, b, 15f, 25f)) } finally { bin.recycle() }
+        } catch (e: Throwable) { /* не хватило памяти — обходимся двумя проходами */ }
+        // чистим мусор: значки, обрывки, шум от муара
+        val clean = ArrayList<OcrItem>()
+        for (i in res) {
+            val t = StOcr.cleanText(i.text)
+            if (StOcr.looksReal(t, i.conf)) clean.add(OcrItem(i.rect, t, null, i.bg, i.fg, i.em, i.conf))
+        }
+        if (clean.isEmpty()) {
             setStatus("Текст на фото не найден. Снимите ближе, ровнее и без бликов — или выберите язык текста в настройках ScreenTranslator.")
             return
         }
-        val total = res.size
-        main.post { items = res; photoView.setData(photoView.bmp, res, false); showTr = true; fillList() }
-        setStatus("⏳ Текст распознан ($total строк). ПЕРЕВОЖУ на ${LANGS.firstOrNull { it.code == dst }?.name ?: dst}…")
+        // строки -> абзацы: переводятся целиком, поэтому смысл не теряется
+        val groups = StOcr.paragraphs(clean)
+        val blocks = groups.map { g ->
+            val r = Rect(g.minOf { it.rect.left }, g.minOf { it.rect.top }, g.maxOf { it.rect.right }, g.maxOf { it.rect.bottom })
+            val hh = g.map { it.rect.height() }.sorted()[g.size / 2]
+            OcrItem(r, StOcr.joinLines(g.map { it.text }), null, g[0].bg, g[0].fg, hh * 0.82f, g.map { it.conf }.average().toFloat())
+        }
+        val total = blocks.size
+        main.post { items = blocks; photoView.setData(photoView.bmp, blocks, false); showTr = true; fillList() }
+        setStatus("⏳ Текст распознан: ${clean.size} строк в $total фрагментах. ПЕРЕВОЖУ на ${LANGS.firstOrNull { it.code == dst }?.name ?: dst}…")
         val done = AtomicInteger(0)
         val pool = Executors.newFixedThreadPool(4)
-        val futs = res.map { item -> pool.submit<String?> {
+        val futs = blocks.map { item -> pool.submit<String?> {
             val r = try { translateOne(item.text) } catch (e: Exception) { null }
             setStatus("⏳ ПЕРЕВОЖУ: ${done.incrementAndGet()} из $total…"); r } }
         for ((i, f) in futs.withIndex()) {
             val tr = try { f.get(120, TimeUnit.SECONDS) } catch (e: Exception) { null }
-            if (tr != null && !tr.equals(res[i].text, ignoreCase = true)) res[i].tr = tr
+            if (tr != null && !tr.equals(blocks[i].text, ignoreCase = true)) blocks[i].tr = tr
         }
         pool.shutdown()
-        val n = res.count { it.tr != null }
-        main.post { showTr = n > 0; trBtn.text = if (showTr) "Оригинал" else "Перевод"; photoView.setData(photoView.bmp, res, showTr); fillList() }
-        setStatus(if (n > 0) "✓ Готово: распознано $total строк, переведено $n. Нажмите на строку — скопировать; пальцами — приблизить."
-            else "Текст распознан ($total строк), но перевод не получился: нет интернета и офлайн-модели. Подключитесь к сети и снимите ещё раз.")
+        val n = blocks.count { it.tr != null }
+        main.post { showTr = n > 0; trBtn.text = if (showTr) "Оригинал" else "Перевод"; photoView.setData(photoView.bmp, blocks, showTr); fillList() }
+        setStatus(if (n > 0) "✓ Готово: распознано ${clean.size} строк, переведено фрагментов: $n из $total. Нажмите на фрагмент — скопировать; пальцами — приблизить."
+            else "Текст распознан ($total фрагментов), но перевод не получился: нет интернета и офлайн-модели. Подключитесь к сети и снимите ещё раз.")
     }
 
     // ---- перевод одной строки: Google онлайн, запасной — встроенный офлайн-переводчик ----
@@ -333,13 +415,13 @@ class PhotoView(ctx: Context) : View(ctx) {
         return layouts.getOrPut(i) {
             val text = i.tr ?: i.text
             val w = maxOf(i.rect.width() + 6, 20)
-            var size = maxOf(i.rect.height() * 0.85f, 8f)
+            var size = if (i.em > 0f) maxOf(i.em, 8f) else maxOf(i.rect.height() * 0.85f, 8f)
             tp.typeface = Typeface.DEFAULT
             var lay: StaticLayout
             while (true) {
                 tp.textSize = size; tp.color = i.fg
                 lay = StaticLayout.Builder.obtain(text, 0, text.length, tp, w).setAlignment(Layout.Alignment.ALIGN_NORMAL).build()
-                if (lay.height <= i.rect.height() * 1.3f || size <= 6f) break
+                if (lay.height <= i.rect.height() * 1.12f || size <= 6f) break
                 size *= 0.9f
             }
             lay

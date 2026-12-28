@@ -519,11 +519,22 @@ class ScreenTranslatorService : Service() {
     /** Translates the lines (offline first, then Google); returns only those that really changed. */
     private fun translateItems(items: List<OcrItem>): List<OcrItem> {
         if (items.isEmpty()) return items
-        val futures = items.map { item -> pool.submit<String?> { translateLine(item.text) } }
+        val groups = StOcr.paragraphs(items)
+        val futures = groups.map { g -> pool.submit<List<String?>> {
+            if (g.size == 1) listOf(translateLine(g[0].text))
+            else {
+                // абзац переводится целиком (с контекстом), потом слова раскладываются по строкам
+                val tr = translateLine(StOcr.joinLines(g.map { it.text }))
+                val parts = if (tr == null) null else StOcr.distribute(tr, g.map { it.text.length })
+                parts ?: g.map { translateLine(it.text) }
+            } } }
         val out = ArrayList<OcrItem>()
-        for ((i, f) in futures.withIndex()) {
-            val tr = try { f.get(40, TimeUnit.SECONDS) } catch (e: Exception) { null }
-            if (tr != null && !tr.equals(items[i].text, ignoreCase = true)) { items[i].tr = tr; out.add(items[i]) }
+        for ((gi, f) in futures.withIndex()) {
+            val trs = try { f.get(60, TimeUnit.SECONDS) } catch (e: Exception) { null } ?: continue
+            for ((li, item) in groups[gi].withIndex()) {
+                val tr = trs.getOrNull(li)
+                if (tr != null && tr.isNotBlank() && !tr.equals(item.text, ignoreCase = true)) { item.tr = tr; out.add(item) }
+            }
         }
         StLog.add(this, "Переведено строк: ${out.size} из ${items.size}" + (out.firstOrNull()?.let { " (пример: «${it.text.take(30)}» → «${it.tr?.take(30)}»)" } ?: ""))
         return out

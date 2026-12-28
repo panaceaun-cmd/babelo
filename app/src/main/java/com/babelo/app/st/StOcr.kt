@@ -108,4 +108,81 @@ object StOcr {
         return res
     }
 
+
+    // ---- абзацы: строки переводятся вместе (так перевод точнее), потом слова раскладываются обратно по строкам ----
+    fun paragraphs(items: List<OcrItem>): List<List<OcrItem>> {
+        val sorted = items.sortedWith(compareBy({ it.rect.top }, { it.rect.left }))
+        val groups = ArrayList<ArrayList<OcrItem>>()
+        for (l in sorted) {
+            var best: ArrayList<OcrItem>? = null; var bestGap = Int.MAX_VALUE
+            for (g in groups) {
+                if (g.size >= 10) continue
+                val last = g.last()
+                val h = (last.rect.height() + l.rect.height()) / 2f
+                val gap = l.rect.top - last.rect.bottom
+                if (gap < -0.5f * h || gap > 0.9f * h) continue
+                val ratio = l.rect.height().toFloat() / maxOf(1, last.rect.height())
+                if (ratio < 0.65f || ratio > 1.55f) continue
+                val ov = minOf(l.rect.right, last.rect.right) - maxOf(l.rect.left, last.rect.left)
+                if (ov < 0.4f * minOf(l.rect.width(), last.rect.width())) continue
+                if (Math.abs(l.rect.left - g.first().rect.left) > 2.5f * h) continue
+                val maxW = g.maxOf { it.rect.width() }
+                if ((last.text.trimEnd().lastOrNull() ?: ' ') in ".!?:;" && last.rect.width() < 0.7f * maxW) continue      // абзац закончился
+                if (gap < bestGap) { best = g; bestGap = gap }
+            }
+            if (best != null) best.add(l) else groups.add(arrayListOf(l))
+        }
+        return groups
+    }
+
+    fun joinLines(lines: List<String>): String {
+        val sb = StringBuilder()
+        for (t in lines) {
+            val s = t.trim()
+            if (sb.isEmpty()) sb.append(s)
+            else if (sb.endsWith("-") && s.firstOrNull()?.isLowerCase() == true) { sb.setLength(sb.length - 1); sb.append(s) }
+            else sb.append(' ').append(s)
+        }
+        return sb.toString()
+    }
+
+    /** Раскладывает перевод абзаца по строкам пропорционально длине исходных строк; null — слов меньше, чем строк. */
+    fun distribute(tr: String, lens: List<Int>): List<String>? {
+        val words = tr.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (lens.size < 2 || words.size < lens.size) return null
+        val total = lens.sum().coerceAtLeast(1)
+        val out = ArrayList<String>()
+        var w = 0; var cum = 0
+        for ((i, len) in lens.withIndex()) {
+            cum += len
+            if (i == lens.size - 1) { out.add(words.drop(w).joinToString(" ")); break }
+            val target = tr.length * cum / total
+            val sb = StringBuilder()
+            val minLeft = lens.size - 1 - i                      // каждой следующей строке нужно хотя бы по слову
+            while (w < words.size - minLeft && (sb.isEmpty() || sb.length + words[w].length / 2 < target - out.sumOf { it.length + 1 })) {
+                if (sb.isNotEmpty()) sb.append(' ')
+                sb.append(words[w]); w++
+            }
+            out.add(sb.toString())
+        }
+        return out
+    }
+
+    /** Убирает мусор распознавания: одиночные значки, обрывки без букв. */
+    fun cleanText(t: String): String {
+        val junk = "|_~^`{}[]<>\\"
+        return t.map { if (it in junk) ' ' else it }.joinToString("").split(Regex("\\s+"))
+            .filter { w -> w.isNotEmpty() && w.any { it.isLetterOrDigit() } && !(w.length == 1 && !w[0].isLetterOrDigit()) }
+            .joinToString(" ").trim()
+    }
+
+    /** Похоже ли на настоящую строку текста (а не на шум от бликов и муара). */
+    fun looksReal(text: String, conf: Float): Boolean {
+        val chars = text.filter { !it.isWhitespace() }
+        if (chars.length < 3) return false
+        val letters = chars.count { it.isLetter() }
+        if (letters < 0.6f * chars.length) return false
+        if (text.split(" ").none { w -> w.count { it.isLetter() } >= 3 }) return false
+        return conf >= 35f || (conf >= 25f && letters >= 12)
+    }
 }
