@@ -135,6 +135,22 @@ class MainActivity : Activity() {
         try { create() } catch (e: Throwable) { ErrorScreen.show(this, "MainActivity", e) }
     }
 
+    /** При первой установке предлагает добавить значок Super Translation Panacea на рабочий стол (система покажет окно «Добавить»). */
+    private fun offerDesktopShortcut() {
+        try {
+            if (p.getBoolean("pin_asked", false)) return
+            p.edit().putBoolean("pin_asked", true).apply()
+            val sm = getSystemService(android.content.pm.ShortcutManager::class.java) ?: return
+            if (!sm.isRequestPinShortcutSupported) return
+            if (sm.pinnedShortcuts.any { it.id == "stp_home" }) return
+            val si = android.content.pm.ShortcutInfo.Builder(this, "stp_home")
+                .setShortLabel("Super Translation Panacea").setLongLabel("Super Translation Panacea")
+                .setIcon(android.graphics.drawable.Icon.createWithResource(this, R.mipmap.ic_launcher))
+                .setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN)).build()
+            sm.requestPinShortcut(si, null)
+        } catch (_: Throwable) { }
+    }
+
     private fun create() {
         if (intent.getBooleanExtra("consent", false)) { askConsent(); return }
         requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.POST_NOTIFICATIONS), 2)
@@ -144,6 +160,7 @@ class MainActivity : Activity() {
         val hwNew = Hardware.firstRun(this)
         if (hwNew) dlText = "Проверил телефон: " + Hardware.text(Hardware.check(this)).replace("\n", "; ")
         render()
+        window.decorView.postDelayed({ offerDesktopShortcut() }, 2500)
         try { startupRest() } catch (e: Throwable) { Cfg.p(this).edit().putString("last_crash", "startupRest: $e").apply() }
     }
 
