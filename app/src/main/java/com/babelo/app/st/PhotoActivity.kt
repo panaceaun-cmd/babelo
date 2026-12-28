@@ -34,6 +34,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import com.babelo.app.Pill
+import com.babelo.app.sv.ItemPainter
 import com.babelo.app.sv.LANGS
 import com.babelo.app.sv.OcrItem
 import com.babelo.app.sv.downloadTess
@@ -107,22 +108,22 @@ class PhotoActivity : ComponentActivity() {
             setPadding(dp(12), dp(10), dp(12), dp(10)); setBackgroundColor(Color.rgb(24, 40, 90)); text = "ScreenTranslator · Фото" }
         root.addView(statusTv, LinearLayout.LayoutParams(-1, -2))
         val holder = FrameLayout(this)
-        photoView = PhotoView(this).apply { onCopy = { copy(it) } }
+        photoView = PhotoView(this).apply { onTap = { editItem(it) } }
         holder.addView(photoView, FrameLayout.LayoutParams(-1, -1))
         listTv = TextView(this).apply { textSize = 15f; setTextColor(Color.WHITE); setPadding(dp(14), dp(10), dp(14), dp(10)); setTextIsSelectable(true) }
         listScroll = ScrollView(this).apply { setBackgroundColor(Color.rgb(12, 20, 44)); visibility = View.GONE; addView(listTv) }
         holder.addView(listScroll, FrameLayout.LayoutParams(-1, -1))
         root.addView(holder, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        fun btn(t: String, idx: Int, f: () -> Unit) = Button(this).apply { text = t; isAllCaps = false; textSize = 13f; Pill.style(this, idx); setOnClickListener { f() }
+        fun btn(t: String, idx: Int, f: () -> Unit) = Button(this).apply { text = t; isAllCaps = false; textSize = 12f; Pill.style(this, idx); setOnClickListener { f() }
             minHeight = 0; minimumHeight = dp(44); setPadding(dp(4), dp(4), dp(4), dp(4)) }
         fun row(vararg b: Button) = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(6), dp(3), dp(6), dp(3))
             for (x in b) addView(x, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), 0, dp(3), 0) }) }
-        trBtn = btn("Оригинал", 0) { toggleTr() }
+        trBtn = btn("Перевод", 0) { toggleTr() }
         viewBtn = btn("Списком", 0) { toggleList() }
-        val copyAll = btn("Копировать всё", 0) { copy(allText()) }
-        root.addView(row(btn("📷 Снять", 1) { takePhoto() }, btn("🖼 Галерея", 1) { gallery.launch("image/*") }, trBtn))
-        root.addView(row(viewBtn, copyAll, btn("◀ Закрыть", 4) { finish() }))
+        val copyAll = btn("Копировать", 0) { copy(allText()) }
+        root.addView(row(btn("📷 Снять", 1) { takePhoto() }, btn("🖼 Галерея", 1) { gallery.launch("image/*") }, btn("▶ Перевести", 1) { translateAll() }))
+        root.addView(row(trBtn, viewBtn, copyAll, btn("✕", 4) { finish() }))
         setContentView(root)
     }
 
@@ -137,11 +138,68 @@ class PhotoActivity : ComponentActivity() {
     private fun allText() = sorted().joinToString("\n") { if (showTr) (it.tr ?: it.text) else it.text }
     private fun sorted() = items.sortedWith(compareBy({ it.rect.top / 12 }, { it.rect.left }))
 
+    private fun refresh() { photoView.setData(photoView.bmp, items, showTr); fillList(); trBtn.text = if (showTr) "Оригинал" else "Перевод" }
+
     private fun toggleTr() {
-        if (items.isEmpty()) return
-        showTr = !showTr
-        trBtn.text = if (showTr) "Оригинал" else "Перевод"
-        photoView.setData(photoView.bmp, items, showTr); fillList()
+        if (items.isEmpty()) { toast("Сначала снимите или выберите фото"); return }
+        if (items.none { it.tr != null }) { translateAll(); return }
+        showTr = !showTr; refresh()
+    }
+
+    private var translating = false
+
+    /** «Перевести»: переводит распознанные (и исправленные) строки; абзац целиком, потом слова раскладываются по строкам на их места. */
+    private fun translateAll() {
+        if (items.isEmpty()) { toast("Сначала снимите или выберите фото"); return }
+        if (translating) return
+        if (items.all { it.tr != null }) { showTr = true; refresh(); return }
+        translating = true
+        val all = items
+        exec.execute {
+            try {
+                val groups = StOcr.paragraphs(all).filter { g -> g.any { it.tr == null } }
+                val total = groups.size
+                val done = AtomicInteger(0)
+                setStatus("⏳ ПЕРЕВОЖУ на ${LANGS.firstOrNull { it.code == dst }?.name ?: dst}: 0 из $total…")
+                val pool = Executors.newFixedThreadPool(4)
+                val futs = groups.map { g -> pool.submit<List<String?>> {
+                    val r: List<String?> = try {
+                        if (g.size == 1) listOf(translateOne(g[0].text))
+                        else {
+                            val tr = translateOne(StOcr.joinLines(g.map { it.text }))
+                            val parts = if (tr == null) null else (StOcr.distributeByWidth(tr, g) ?: StOcr.distribute(tr, g.map { it.text.length }))
+                            parts ?: g.map { translateOne(it.text) }
+                        }
+                    } catch (e: Exception) { g.map { null } }
+                    setStatus("⏳ ПЕРЕВОЖУ: ${done.incrementAndGet()} из $total…"); r } }
+                for ((gi, f) in futs.withIndex()) {
+                    val trs = try { f.get(120, TimeUnit.SECONDS) } catch (e: Exception) { null } ?: continue
+                    for ((li, item) in groups[gi].withIndex()) {
+                        val tr = trs.getOrNull(li)
+                        if (tr != null && tr.isNotBlank() && !tr.equals(item.text, ignoreCase = true)) item.tr = tr
+                    }
+                }
+                pool.shutdown()
+                val n = all.count { it.tr != null }
+                main.post { showTr = n > 0; refresh() }
+                setStatus(if (n > 0) "✓ Переведено строк: $n из ${all.size}. Нажмите на строку — исправить или скопировать."
+                    else "Перевод не получился: нет интернета и офлайн-модели. Подключитесь к сети и нажмите «Перевести» ещё раз.")
+            } catch (e: Throwable) { setStatus("Ошибка перевода: $e") } finally { translating = false }
+        }
+    }
+
+    /** Нажатие на строку: окошко с текстом — исправить, скопировать. */
+    private fun editItem(it: OcrItem) {
+        val et = android.widget.EditText(this).apply { setText(if (showTr) (it.tr ?: it.text) else it.text); minLines = 2; textSize = 16f }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(if (showTr && it.tr != null) "Перевод (можно исправить)" else "Распознанный текст (можно исправить)")
+            .setView(et)
+            .setPositiveButton("Применить") { _, _ ->
+                val t = et.text.toString().trim()
+                if (t.isNotEmpty()) { if (showTr && it.tr != null) it.tr = t else { it.text = t; it.tr = null } }
+                refresh() }
+            .setNeutralButton("Копировать") { _, _ -> copy(et.text.toString()) }
+            .setNegativeButton("Отмена", null).show()
     }
 
     private fun toggleList() {
@@ -173,7 +231,7 @@ class PhotoActivity : ComponentActivity() {
         exec.execute {
             try {
                 val bmp = decode(uri) ?: run { setStatus("Не удалось открыть снимок"); return@execute }
-                main.post { showTr = true; trBtn.text = "Оригинал"; items = emptyList(); photoView.setData(bmp, emptyList(), true); fillList() }
+                main.post { showTr = false; items = emptyList(); photoView.setData(bmp, emptyList(), false); fillList(); trBtn.text = "Перевод" }
                 process(bmp)
             } catch (e: Throwable) { setStatus("Ошибка: $e") }
         }
@@ -294,7 +352,7 @@ class PhotoActivity : ComponentActivity() {
         val ang = try { skewAngle(b0) } catch (e: Throwable) { 0f }
         if (Math.abs(ang) >= 0.5f) {
             b = Bitmap.createBitmap(b0, 0, 0, b0.width, b0.height, Matrix().apply { postRotate(-ang) }, true)
-            main.post { photoView.setData(b, emptyList(), true) }
+            main.post { photoView.setData(b, emptyList(), false) }
         }
         setStatus("⏳ РАСПОЗНАЮ текст — проход 1 из 3…")
         var res = StOcr.ocrPass(api, b, 1f, b, 15f, 25f)
@@ -320,30 +378,9 @@ class PhotoActivity : ComponentActivity() {
             setStatus("Текст на фото не найден. Снимите ближе, ровнее и без бликов — или выберите язык текста в настройках ScreenTranslator.")
             return
         }
-        // строки -> абзацы: переводятся целиком, поэтому смысл не теряется
-        val groups = StOcr.paragraphs(clean)
-        val blocks = groups.map { g ->
-            val r = Rect(g.minOf { it.rect.left }, g.minOf { it.rect.top }, g.maxOf { it.rect.right }, g.maxOf { it.rect.bottom })
-            val hh = g.map { it.rect.height() }.sorted()[g.size / 2]
-            OcrItem(r, StOcr.joinLines(g.map { it.text }), null, g[0].bg, g[0].fg, hh * 0.82f, g.map { it.conf }.average().toFloat())
-        }
-        val total = blocks.size
-        main.post { items = blocks; photoView.setData(photoView.bmp, blocks, false); showTr = true; fillList() }
-        setStatus("⏳ Текст распознан: ${clean.size} строк в $total фрагментах. ПЕРЕВОЖУ на ${LANGS.firstOrNull { it.code == dst }?.name ?: dst}…")
-        val done = AtomicInteger(0)
-        val pool = Executors.newFixedThreadPool(4)
-        val futs = blocks.map { item -> pool.submit<String?> {
-            val r = try { translateOne(item.text) } catch (e: Exception) { null }
-            setStatus("⏳ ПЕРЕВОЖУ: ${done.incrementAndGet()} из $total…"); r } }
-        for ((i, f) in futs.withIndex()) {
-            val tr = try { f.get(120, TimeUnit.SECONDS) } catch (e: Exception) { null }
-            if (tr != null && !tr.equals(blocks[i].text, ignoreCase = true)) blocks[i].tr = tr
-        }
-        pool.shutdown()
-        val n = blocks.count { it.tr != null }
-        main.post { showTr = n > 0; trBtn.text = if (showTr) "Оригинал" else "Перевод"; photoView.setData(photoView.bmp, blocks, showTr); fillList() }
-        setStatus(if (n > 0) "✓ Готово: распознано ${clean.size} строк, переведено фрагментов: $n из $total. Нажмите на фрагмент — скопировать; пальцами — приблизить."
-            else "Текст распознан ($total фрагментов), но перевод не получился: нет интернета и офлайн-модели. Подключитесь к сети и снимите ещё раз.")
+        val sortedClean = clean.sortedWith(compareBy({ it.rect.top / 10 }, { it.rect.left }))
+        main.post { items = sortedClean; showTr = false; refresh() }
+        setStatus("✓ Распознано строк: ${clean.size}. Нажмите на строку — исправить или скопировать. Затем «▶ Перевести».")
     }
 
     // ---- перевод одной строки: Google онлайн, запасной — встроенный офлайн-переводчик ----
@@ -382,22 +419,23 @@ class PhotoActivity : ComponentActivity() {
     }
 }
 
-/** Фото с переводом поверх: масштабирование пальцами, перетаскивание, нажатие на строку копирует её. */
+/** Фото с распознанным текстом или переводом поверх: тот же рисовальщик, что и на экране (тот же шрифт, те же места и размеры). */
 class PhotoView(ctx: Context) : View(ctx) {
     var bmp: Bitmap? = null
     private var items: List<OcrItem> = emptyList()
-    private var showTr = true
-    var onCopy: (String) -> Unit = {}
+    private var showTr = false
+    var onTap: (OcrItem) -> Unit = {}
     private var base = 1f; private var scale = 1f; private var tx = 0f; private var ty = 0f
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val fill = Paint()
+    private val border = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 2f; color = Color.argb(180, 43, 108, 255) }
     private val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
-    private val layouts = HashMap<OcrItem, StaticLayout>()
+    private var limits = IntArray(0)
     private var lx = 0f; private var ly = 0f; private var moved = false
 
     fun setData(b: Bitmap?, its: List<OcrItem>, tr: Boolean) {
         val first = bmp !== b
-        bmp = b; items = its; showTr = tr; layouts.clear()
+        bmp = b; items = its; showTr = tr; limits = IntArray(0)
         if (first) fit()
         invalidate()
     }
@@ -411,33 +449,13 @@ class PhotoView(ctx: Context) : View(ctx) {
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { fit(); invalidate() }
 
-    private fun layoutFor(i: OcrItem): StaticLayout {
-        return layouts.getOrPut(i) {
-            val text = i.tr ?: i.text
-            val w = maxOf(i.rect.width() + 6, 20)
-            var size = if (i.em > 0f) maxOf(i.em, 8f) else maxOf(i.rect.height() * 0.85f, 8f)
-            tp.typeface = Typeface.DEFAULT
-            var lay: StaticLayout
-            while (true) {
-                tp.textSize = size; tp.color = i.fg
-                lay = StaticLayout.Builder.obtain(text, 0, text.length, tp, w).setAlignment(Layout.Alignment.ALIGN_NORMAL).build()
-                if (lay.height <= i.rect.height() * 1.12f || size <= 6f) break
-                size *= 0.9f
-            }
-            lay
-        }
-    }
-
     override fun onDraw(c: Canvas) {
         val b = bmp ?: return
         c.save(); c.translate(tx, ty); c.scale(scale, scale)
         c.drawBitmap(b, 0f, 0f, paint)
-        if (showTr) for (i in items) {
-            if (i.tr == null) continue
-            fill.color = i.bg or (0xFF shl 24)
-            c.drawRect(i.rect.left - 3f, i.rect.top - 2f, i.rect.right + 3f, i.rect.bottom + 2f, fill)
-            val lay = layoutFor(i)
-            c.save(); c.translate(i.rect.left.toFloat(), i.rect.top.toFloat()); lay.draw(c); c.restore()
+        if (items.isNotEmpty()) {
+            if (limits.size != items.size) limits = ItemPainter.limits(items, b.width)
+            ItemPainter.draw(c, items, showTr, limits, b.width, tp, fill, border)
         }
         c.restore()
     }
@@ -464,8 +482,8 @@ class PhotoView(ctx: Context) : View(ctx) {
                 lx = e.x; ly = e.y
             }
             MotionEvent.ACTION_UP -> if (!moved) {
-                val x = (e.x - tx) / scale; val y = (e.y - ty) / scale
-                items.firstOrNull { it.rect.contains(x.toInt(), y.toInt()) }?.let { onCopy(if (showTr) (it.tr ?: it.text) else it.text) }
+                val x = ((e.x - tx) / scale).toInt(); val y = ((e.y - ty) / scale).toInt()
+                items.firstOrNull { it.rect.contains(x, y) }?.let { onTap(it) }
             }
         }
         return true

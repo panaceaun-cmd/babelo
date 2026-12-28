@@ -185,4 +185,34 @@ object StOcr {
         if (text.split(" ").none { w -> w.count { it.isLetter() } >= 3 }) return false
         return conf >= 35f || (conf >= 25f && letters >= 12)
     }
+
+    /**
+     * Перевод абзаца раскладывается по его строкам по ширине: в каждую строку помещается столько слов,
+     * сколько влезает при том же шрифте, что и у оригинала. null — слов меньше, чем строк.
+     */
+    fun distributeByWidth(tr: String, lines: List<OcrItem>): List<String>? {
+        val words = tr.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (lines.size < 2 || words.size < lines.size) return null
+        val tp = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        val em = lines.map { if (it.em > 0f) it.em else it.rect.height() * 0.8f }.sorted()[lines.size / 2]
+        tp.textSize = em
+        val widths = lines.map { it.rect.width().toFloat() }
+        val need = tp.measureText(words.joinToString(" "))
+        val k = maxOf(1f, need / widths.sum())                       // перевод длиннее оригинала: лишнее делим поровну
+        val out = ArrayList<String>()
+        var w = 0
+        for ((i, width) in widths.withIndex()) {
+            if (i == lines.size - 1) { out.add(words.drop(w).joinToString(" ")); break }
+            val cap = width * k * 1.02f
+            val sb = StringBuilder()
+            val minLeft = lines.size - 1 - i
+            while (w < words.size - minLeft) {
+                val next = if (sb.isEmpty()) words[w] else sb.toString() + " " + words[w]
+                if (sb.isNotEmpty() && tp.measureText(next) > cap) break
+                sb.setLength(0); sb.append(next); w++
+            }
+            out.add(sb.toString())
+        }
+        return out
+    }
 }

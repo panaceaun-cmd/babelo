@@ -50,7 +50,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /** em — оценка размера шрифта оригинала в пикселях (0 — неизвестно); conf — уверенность распознавания. */
-class OcrItem(val rect: Rect, val text: String, var tr: String?, val bg: Int, val fg: Int, val em: Float = 0f, val conf: Float = 100f)
+class OcrItem(val rect: Rect, var text: String, var tr: String?, val bg: Int, val fg: Int, val em: Float = 0f, val conf: Float = 100f)
 
 /** Плавающая кнопка 📷: по нажатию распознаёт весь текст на экране, рисует поверх него (на тех же местах) оригинал или перевод. Нажатие на строку копирует её. */
 class OverlayOcrService : Service() {
@@ -319,6 +319,7 @@ class OverlayOcrService : Service() {
  */
 class ResultView(ctx: Context, items0: List<OcrItem>, private val useTr: () -> Boolean) : View(ctx) {
     var onCopy: (String) -> Unit = {}
+    var onTap: ((OcrItem) -> Unit)? = null
     private var items: List<OcrItem> = items0
     private var limits = IntArray(0)
     private val bgPaint = Paint()
@@ -333,8 +334,28 @@ class ResultView(ctx: Context, items0: List<OcrItem>, private val useTr: () -> B
         invalidate()
     }
 
-    /** Правая граница, до которой можно растянуть строку: до ближайшей соседней строки справа или до края экрана. */
-    private fun computeLimits() {
+    private fun computeLimits() { limits = ItemPainter.limits(items, width) }
+
+    override fun onDraw(c: Canvas) {
+        val list = items
+        if (list.isEmpty()) return
+        if (limits.size != list.size) computeLimits()
+        ItemPainter.draw(c, list, useTr(), limits, width, tp, bgPaint, border)
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.action == MotionEvent.ACTION_UP) {
+            val x = e.x.toInt(); val y = e.y.toInt()
+            items.firstOrNull { it.rect.contains(x, y) }?.let { val t = onTap; if (t != null) t(it) else onCopy(shown(it)) }
+        }
+        return true
+    }
+}
+
+
+/** Рисует строки поверх картинки: тот же шрифт, на тех же местах, того же размера букв (общий для экрана и фото). */
+object ItemPainter {
+    fun limits(items: List<OcrItem>, width: Int): IntArray {
         val n = items.size
         val out = IntArray(n)
         for (a in 0 until n) {
@@ -348,18 +369,16 @@ class ResultView(ctx: Context, items0: List<OcrItem>, private val useTr: () -> B
             }
             out[a] = maxOf(lim, ra.right)
         }
-        limits = out
+        return out
     }
 
-    override fun onDraw(c: Canvas) {
-        val list = items
+
+    fun draw(c: Canvas, list: List<OcrItem>, translated: Boolean, limits: IntArray, width: Int, tp: TextPaint, bgPaint: Paint, border: Paint) {
         if (list.isEmpty()) return
-        if (limits.size != list.size) computeLimits()
-        val translated = useTr()
         for ((idx, i) in list.withIndex()) {
             val r = i.rect
             val pad = maxOf(2, r.height() / 8)
-            val text = shown(i)
+            val text = if (translated) (i.tr ?: i.text) else i.text
             val em = if (i.em > 0f) i.em else r.height() * 0.8f
             tp.color = i.fg
             tp.textScaleX = 1f
@@ -402,13 +421,5 @@ class ResultView(ctx: Context, items0: List<OcrItem>, private val useTr: () -> B
                 c.drawText(text, x, base, tp)
             }
         }
-    }
-
-    override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (e.action == MotionEvent.ACTION_UP) {
-            val x = e.x.toInt(); val y = e.y.toInt()
-            items.firstOrNull { it.rect.contains(x, y) }?.let { onCopy(shown(it)) }
-        }
-        return true
     }
 }
