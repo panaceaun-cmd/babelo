@@ -50,7 +50,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /** em — оценка размера шрифта оригинала в пикселях (0 — неизвестно); conf — уверенность распознавания. */
-class OcrItem(val rect: Rect, var text: String, var tr: String?, val bg: Int, val fg: Int, val em: Float = 0f, val conf: Float = 100f)
+class OcrItem(val rect: Rect, var text: String, var tr: String?, val bg: Int, val fg: Int, var em: Float = 0f, val conf: Float = 100f)
 
 /** Плавающая кнопка 📷: по нажатию распознаёт весь текст на экране, рисует поверх него (на тех же местах) оригинал или перевод. Нажатие на строку копирует её. */
 class OverlayOcrService : Service() {

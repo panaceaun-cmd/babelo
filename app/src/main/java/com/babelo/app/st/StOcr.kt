@@ -215,4 +215,26 @@ object StOcr {
         }
         return out
     }
+
+    /** Отсев нелепых рамок: гигантские «строки» из нескольких настоящих строк, крошечные пылинки, рамки уже и ниже буквы. */
+    fun sane(list: List<OcrItem>, maxRatio: Float = 3.2f): List<OcrItem> {
+        val good = list.filter { it.conf >= 50f }.ifEmpty { list }
+        if (good.isEmpty()) return list
+        val hs = good.map { it.rect.height() }.sorted()
+        val med = hs[hs.size / 2]
+        return list.filter {
+            val h = it.rect.height()
+            h <= maxRatio * med && h >= 0.35f * med && (it.text.length < 5 || it.rect.width() >= 1.3f * h)
+        }
+    }
+
+    /** Одинаковый размер букв у строк одного абзаца (по медиане): текст выглядит ровно, а не «прыгает» по размеру. */
+    fun unifyEm(items: List<OcrItem>) {
+        for (g in paragraphs(items)) {
+            if (g.size < 2) continue
+            val ems = g.map { if (it.em > 0f) it.em else it.rect.height() * 0.8f }.sorted()
+            val med = ems[ems.size / 2]
+            for (i in g) i.em = med
+        }
+    }
 }

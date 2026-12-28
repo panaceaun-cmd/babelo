@@ -104,9 +104,13 @@ class PhotoActivity : ComponentActivity() {
 
     private fun create() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(12, 20, 44)) }
-        statusTv = TextView(this).apply { textSize = 15f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(12), dp(10), dp(12), dp(10)); setBackgroundColor(Color.rgb(24, 40, 90)); text = "ScreenTranslator · Фото" }
-        root.addView(statusTv, LinearLayout.LayoutParams(-1, -2))
+        statusTv = TextView(this).apply { textSize = 14f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(12), dp(10), dp(8), dp(10)); text = "ScreenTranslator · Фото" }
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.rgb(24, 40, 90)); gravity = android.view.Gravity.CENTER_VERTICAL }
+        top.addView(statusTv, LinearLayout.LayoutParams(0, -2, 1f))
+        top.addView(Button(this).apply { text = "×"; textSize = 24f; isAllCaps = false; Pill.style(this, 4); minHeight = 0; minimumHeight = dp(44); minWidth = dp(54); setPadding(0, 0, 0, 0)
+            setOnClickListener { finish() } }, LinearLayout.LayoutParams(dp(54), dp(44)).apply { setMargins(dp(4), dp(4), dp(8), dp(4)) })
+        root.addView(top, LinearLayout.LayoutParams(-1, -2))
         val holder = FrameLayout(this)
         photoView = PhotoView(this).apply { onTap = { editItem(it) } }
         holder.addView(photoView, FrameLayout.LayoutParams(-1, -1))
@@ -121,9 +125,9 @@ class PhotoActivity : ComponentActivity() {
             for (x in b) addView(x, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), 0, dp(3), 0) }) }
         trBtn = btn("Перевод", 0) { toggleTr() }
         viewBtn = btn("Списком", 0) { toggleList() }
-        val copyAll = btn("Копировать", 0) { copy(allText()) }
+        val copyAll = btn("📋 Копия", 0) { copy(allText()) }
         root.addView(row(btn("📷 Снять", 1) { takePhoto() }, btn("🖼 Галерея", 1) { gallery.launch("image/*") }, btn("▶ Перевести", 1) { translateAll() }))
-        root.addView(row(trBtn, viewBtn, copyAll, btn("✕", 4) { finish() }))
+        root.addView(row(trBtn, viewBtn, copyAll))
         setContentView(root)
     }
 
@@ -309,11 +313,12 @@ class PhotoActivity : ComponentActivity() {
     }
 
     /** Чёрно-белая картинка с порогом по местной яркости: блик или тень на части снимка не съедают текст. Увеличена в k раз. */
-    private fun adaptive(src: Bitmap, k: Float): Bitmap {
+    private fun adaptive(src: Bitmap, k: Float, blur: Int = 0): Bitmap {
         val big = Bitmap.createScaledBitmap(src, (src.width * k).toInt(), (src.height * k).toInt(), true)
         val w = big.width; val h = big.height
         val px = IntArray(w * h); big.getPixels(px, 0, w, 0, 0, w, h)
-        val g = ByteArray(w * h) { ((Color.red(px[it]) * 3 + Color.green(px[it]) * 6 + Color.blue(px[it])) / 10).toByte() }
+        var g = ByteArray(w * h) { ((Color.red(px[it]) * 3 + Color.green(px[it]) * 6 + Color.blue(px[it])) / 10).toByte() }
+        if (blur > 0) g = vblur(g, w, h, blur)               // гасит горизонтальные полосы муара от экрана
         val r = maxOf(12, (22 * k).toInt())
         val hb = ByteArray(w * h)
         for (y in 0 until h) {                                   // среднее по строке в окне
@@ -344,6 +349,19 @@ class PhotoActivity : ComponentActivity() {
         return big
     }
 
+    private fun vblur(g: ByteArray, w: Int, h: Int, r: Int): ByteArray {
+        val out = ByteArray(w * h); val col = IntArray(w)
+        for (y in 0 until minOf(r, h)) for (x in 0 until w) col[x] += g[y * w + x].toInt() and 255
+        for (y in 0 until h) {
+            val add = y + r; val rem = y - r - 1
+            if (add < h) for (x in 0 until w) col[x] += g[add * w + x].toInt() and 255
+            if (rem >= 0) for (x in 0 until w) col[x] -= g[rem * w + x].toInt() and 255
+            val cnt = minOf(h - 1, y + r) - maxOf(0, y - r) + 1
+            for (x in 0 until w) out[y * w + x] = (col[x] / cnt).toByte()
+        }
+        return out
+    }
+
     private fun process(b0: Bitmap) {
         val api = ensureTess() ?: return
         api.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
@@ -354,26 +372,35 @@ class PhotoActivity : ComponentActivity() {
             b = Bitmap.createBitmap(b0, 0, 0, b0.width, b0.height, Matrix().apply { postRotate(-ang) }, true)
             main.post { photoView.setData(b, emptyList(), false) }
         }
-        setStatus("⏳ РАСПОЗНАЮ текст — проход 1 из 3…")
+        setStatus("⏳ РАСПОЗНАЮ текст — проход 1 из 4…")
         var res = StOcr.ocrPass(api, b, 1f, b, 15f, 25f)
-        val hs = res.map { it.rect.height() }.sorted()
+        val firstOk = StOcr.sane(res.filter { StOcr.looksReal(StOcr.cleanText(it.text), it.conf) })
+        val hs = firstOk.map { it.rect.height() }.sorted()
         val med = if (hs.isEmpty()) 0 else hs[hs.size / 4]
-        var k = if (med in 1..31) 34f / med else 1f
+        var k = if (med in 1..31) 34f / med else if (med == 0) 2f else 1f
         k = minOf(k.coerceIn(1f, 3.5f), 4200f / maxOf(b.width, b.height)).coerceAtLeast(1f)
-        setStatus("⏳ РАСПОЗНАЮ текст — проход 2 из 3 (увеличиваю ×${"%.1f".format(k)}, контраст)…")
+        api.pageSegMode = TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT          // ищет текст везде, не полагаясь на разметку страницы
+        setStatus("⏳ РАСПОЗНАЮ текст — проход 2 из 4 (увеличиваю ×${"%.1f".format(k)}, контраст)…")
         val enh = enhance(b, k)
         try { res = StOcr.mergePasses(res, StOcr.ocrPass(api, enh, k, b, 15f, 25f)) } finally { enh.recycle() }
-        setStatus("⏳ РАСПОЗНАЮ текст — проход 3 из 3 (убираю блики и тени)…")
+        setStatus("⏳ РАСПОЗНАЮ текст — проход 3 из 4 (убираю блики и тени)…")
         try {
             val bin = adaptive(b, k)
             try { res = StOcr.mergePasses(res, StOcr.ocrPass(api, bin, k, b, 15f, 25f)) } finally { bin.recycle() }
-        } catch (e: Throwable) { /* не хватило памяти — обходимся двумя проходами */ }
-        // чистим мусор: значки, обрывки, шум от муара
-        val clean = ArrayList<OcrItem>()
+        } catch (e: Throwable) { /* не хватило памяти — обходимся меньшим числом проходов */ }
+        setStatus("⏳ РАСПОЗНАЮ текст — проход 4 из 4 (гашу полосы муара от экрана)…")
+        try {
+            val bin = adaptive(b, k, maxOf(1, (1.5f * k).toInt()))
+            try { res = StOcr.mergePasses(res, StOcr.ocrPass(api, bin, k, b, 15f, 25f)) } finally { bin.recycle() }
+        } catch (e: Throwable) { }
+        // чистим мусор: значки, обрывки, шум от муара, нелепые рамки
+        val cleaned = ArrayList<OcrItem>()
         for (i in res) {
             val t = StOcr.cleanText(i.text)
-            if (StOcr.looksReal(t, i.conf)) clean.add(OcrItem(i.rect, t, null, i.bg, i.fg, i.em, i.conf))
+            if (StOcr.looksReal(t, i.conf)) cleaned.add(OcrItem(i.rect, t, null, i.bg, i.fg, i.em, i.conf))
         }
+        val clean = ArrayList(StOcr.sane(cleaned))
+        StOcr.unifyEm(clean)
         if (clean.isEmpty()) {
             setStatus("Текст на фото не найден. Снимите ближе, ровнее и без бликов — или выберите язык текста в настройках ScreenTranslator.")
             return

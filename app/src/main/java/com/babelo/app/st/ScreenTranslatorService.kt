@@ -567,7 +567,9 @@ class ScreenTranslatorService : Service() {
             }
         } catch (e: Throwable) { StLog.add(this, "ОШИБКА распознавания: $e"); toast("Ошибка: ${e.message}") }
         StLog.add(this, "Кадр ${bmp.width}x${bmp.height}: найдено строк ${items.size} (второй проход: $second) за ${System.currentTimeMillis() - t0} мс")
-        return items
+        val ok = StOcr.sane(items, 6f)
+        StOcr.unifyEm(ok)
+        return ok
     }
 
     /** Translates the lines (offline first, then Google); returns only those that really changed. */
